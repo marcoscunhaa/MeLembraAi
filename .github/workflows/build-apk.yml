@@ -12,10 +12,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
-    name: Build release APK
+    name: Analyze, test and build release APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Opcional: se os secrets existirem, o APK sai assinado com a sua chave.
+      # Sem eles, o release é assinado com a chave de debug (serve para testar no celular).
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,11 +38,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
-
+      # O Gradle é baixado pelo wrapper que o próprio Flutter usa (gradle-wrapper.properties).
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -40,6 +48,24 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      # Erros e warnings derrubam o job; avisos de estilo (info) não.
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test
+
+      - name: Configure release signing
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+          {
+            echo "storeFile=app/upload-keystore.jks"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > android/key.properties
 
       - name: Build release APK
         run: flutter build apk --release

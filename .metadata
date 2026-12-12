@@ -1,4 +1,9 @@
+# Este arquivo registra propriedades do projeto Flutter e é usado pela ferramenta `flutter`.
+#
+# Este arquivo deve ser versionado.
+
 version:
-  revision: "stable"
+  revision: "493b58a7f990b9f69491a0116208c713946ece77"
   channel: "stable"
+
 project_type: app
