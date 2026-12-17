@@ -10,6 +10,7 @@ import '../logic/image_signature.dart';
 import '../logic/photo_capture.dart';
 import '../logic/supplier_match.dart';
 import 'common.dart';
+import 'form_style.dart';
 import 'product_detail_page.dart';
 import 'scan_page.dart';
 
@@ -223,33 +224,8 @@ class _ProductFormPageState extends State<ProductFormPage> {
     String? hint,
     String? error,
     Widget? suffix,
-  }) {
-    OutlineInputBorder border(Color color, [double width = 1]) => OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: color, width: width),
-        );
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      errorText: error,
-      filled: true,
-      fillColor: bg,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-      border: border(Colors.transparent),
-      enabledBorder: border(Colors.transparent),
-      focusedBorder: border(blue, 1.6),
-      errorBorder: border(upColor, 1.2),
-      focusedErrorBorder: border(upColor, 1.6),
-      labelStyle: TextStyle(color: Colors.blueGrey.shade500),
-      floatingLabelStyle: const TextStyle(color: blue, fontWeight: FontWeight.w700),
-      hintStyle: TextStyle(color: Colors.blueGrey.shade300),
-      prefixIcon: icon == null ? null : Icon(icon, size: 21),
-      prefixIconColor: WidgetStateColor.resolveWith(
-        (states) => states.contains(WidgetState.focused) ? blue : Colors.blueGrey.shade300,
-      ),
-      suffixIcon: suffix,
-    );
-  }
+  }) =>
+      fieldDecoration(label, icon: icon, hint: hint, error: error, suffix: suffix);
 
   Widget _photoHero() {
     final picked = _pickedPath;

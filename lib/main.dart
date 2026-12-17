@@ -10,8 +10,8 @@ import 'ui/dashboard_page.dart';
 import 'ui/find_product_page.dart';
 import 'ui/product_form_page.dart';
 import 'ui/products_page.dart';
-import 'ui/purchase_form_page.dart';
 import 'ui/purchases_page.dart';
+import 'ui/quick_purchase.dart';
 import 'ui/suppliers_page.dart';
 
 Future<void> main() async {
@@ -102,6 +102,11 @@ class _HomeShellState extends State<HomeShell> {
     final path = lost.path;
     if (path == null) return;
 
+    if (lost.flow == PhotoFlow.quick) {
+      await openQuickPurchase(context, photoPath: path);
+      return;
+    }
+
     if (lost.flow == PhotoFlow.form) {
       final id = lost.productId;
       final product = id == null ? null : await AppDb.instance.productById(id);
@@ -129,30 +134,16 @@ class _HomeShellState extends State<HomeShell> {
     PurchasesPage(),
   ];
 
+  /// Um único botão para lançar compras: o usuário escolhe foto ou código de barras e o app
+  /// identifica o produto e abre a folha de lançamento, sem trocar de tela. Só a aba de
+  /// fornecedores, que tem o próprio cadastro, fica sem ele.
   Widget? _fab() {
-    switch (_index) {
-      case 0:
-      case 3:
-        return FloatingActionButton.extended(
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const PurchaseFormPage()),
-          ),
-          icon: const Icon(Icons.add_shopping_cart),
-          label: const Text('Registrar compra'),
-        );
-      case 1:
-        return FloatingActionButton.extended(
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const ProductFormPage()),
-          ),
-          icon: const Icon(Icons.add),
-          label: const Text('Novo produto'),
-        );
-      default:
-        return null;
-    }
+    if (_index == 2) return null;
+    return FloatingActionButton.extended(
+      onPressed: () => startQuickAdd(context),
+      icon: const Icon(Icons.add),
+      label: const Text('Adicionar compra'),
+    );
   }
 
   @override

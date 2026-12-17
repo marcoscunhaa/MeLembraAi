@@ -9,6 +9,13 @@ class AppException implements Exception {
   String toString() => message;
 }
 
+/// Ids gravados por um lançamento rápido de compra.
+class QuickPurchaseResult {
+  final int productId;
+  final int purchaseId;
+  const QuickPurchaseResult({required this.productId, required this.purchaseId});
+}
+
 String? _clean(Object? v) {
   if (v == null) return null;
   final s = v.toString().trim();

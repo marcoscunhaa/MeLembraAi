@@ -10,7 +10,7 @@ import '../logic/image_signature.dart';
 import '../logic/photo_capture.dart';
 import 'common.dart';
 import 'product_detail_page.dart';
-import 'product_form_page.dart';
+import 'quick_purchase.dart';
 import 'scan_page.dart';
 
 /// Fluxo rápido da loja: lê o código de barras ou fotografa o produto
@@ -66,15 +66,12 @@ class _FindProductPageState extends State<FindProductPage> {
     final create = await confirmDialog(
       context,
       title: 'Produto não cadastrado',
-      message: 'O código $code ainda não está cadastrado. Deseja cadastrar agora?',
-      confirmLabel: 'Cadastrar',
+      message: 'O código $code ainda não está cadastrado. Deseja lançar uma compra e cadastrar agora?',
+      confirmLabel: 'Lançar compra',
     );
     if (!create || !mounted) return;
-    final id = await Navigator.push<int>(
-      context,
-      MaterialPageRoute(builder: (_) => ProductFormPage(initialBarcode: code)),
-    );
-    if (id != null && mounted) await _openProduct(id);
+    final outcome = await openQuickPurchase(context, barcode: code);
+    if (outcome != null && mounted) await _openProduct(outcome.productId);
   }
 
   Future<void> _byPhoto(ImageSource source) async {
@@ -118,11 +115,8 @@ class _FindProductPageState extends State<FindProductPage> {
   }
 
   Future<void> _registerNew() async {
-    final id = await Navigator.push<int>(
-      context,
-      MaterialPageRoute(builder: (_) => ProductFormPage(initialPhotoPath: _photoPath)),
-    );
-    if (id != null && mounted) await _openProduct(id);
+    final outcome = await openQuickPurchase(context, photoPath: _photoPath);
+    if (outcome != null && mounted) await _openProduct(outcome.productId);
   }
 
   Widget _bigButton({
@@ -236,7 +230,7 @@ class _FindProductPageState extends State<FindProductPage> {
             OutlinedButton.icon(
               onPressed: _registerNew,
               icon: const Icon(Icons.add),
-              label: const Text('Não é nenhum desses: cadastrar produto novo'),
+              label: const Text('Não é nenhum desses: lançar como produto novo'),
             ),
           ],
         ],

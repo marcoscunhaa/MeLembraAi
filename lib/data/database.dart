@@ -553,6 +553,79 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
             ),
           ));
 
+  /// Lança uma compra de uma vez só, sem passar por cadastros separados: produto (existente
+  /// em [productId] ou novo a partir de [productName]), fornecedor (reaproveitado pelo nome ou
+  /// novo) e a compra, tudo na mesma transação. Se algo falhar, nada fica gravado.
+  ///
+  /// Em produto já cadastrado, completa o que faltava (fornecedor e foto) sem sobrescrever.
+  /// [photoFile] deve ser um arquivo já copiado para a pasta do app (savePhotoCopy).
+  Future<QuickPurchaseResult> addQuickPurchase({
+    int? productId,
+    String? productName,
+    String? category,
+    String? barcode,
+    String? photoFile,
+    List<double>? photoSignature,
+    required String supplierName,
+    String? supplierContact,
+    required double unitPrice,
+    required double quantity,
+    required DateTime purchasedAt,
+    String? notes,
+  }) =>
+      _write(() => db.transaction((txn) async {
+            final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
+            if (supplierId == null) throw const AppException('Informe o fornecedor.');
+
+            var pid = productId;
+            if (pid == null) {
+              final name = _nullIfBlank(productName);
+              if (name == null) throw const AppException('Informe o nome do produto.');
+              pid = await txn.insert('products', {
+                ..._productMap(
+                  name: name,
+                  category: category,
+                  barcode: barcode,
+                  photoFile: photoFile,
+                  photoSignature: photoSignature,
+                  supplierId: supplierId,
+                ),
+                'created_at': DateTime.now().toIso8601String(),
+              });
+            } else {
+              await txn.rawUpdate(
+                'UPDATE products SET supplier_id = ? WHERE id = ? AND supplier_id IS NULL',
+                [supplierId, pid],
+              );
+              if (photoFile != null) {
+                await txn.update(
+                  'products',
+                  {
+                    'photo_path': photoFile,
+                    'photo_signature': (photoSignature == null || photoSignature.isEmpty)
+                        ? null
+                        : encodeSignature(photoSignature),
+                  },
+                  where: 'id = ? AND photo_path IS NULL',
+                  whereArgs: [pid],
+                );
+              }
+            }
+
+            final purchaseId = await txn.insert(
+              'purchases',
+              _purchaseMap(
+                productId: pid,
+                supplierId: supplierId,
+                unitPrice: unitPrice,
+                quantity: quantity,
+                purchasedAt: purchasedAt,
+                notes: notes,
+              ),
+            );
+            return QuickPurchaseResult(productId: pid, purchaseId: purchaseId);
+          }));
+
   Future<void> updatePurchase(
     int id, {
     required int productId,

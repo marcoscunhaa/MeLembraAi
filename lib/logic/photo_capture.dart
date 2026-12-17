@@ -9,7 +9,8 @@ import '../data/database.dart';
 
 /// Qual tela abriu a câmera/galeria. Serve para saber para onde voltar
 /// quando o Android destrói a Activity enquanto o app da câmera está aberto.
-enum PhotoFlow { find, form }
+/// [quick] é o lançamento rápido de compra, aberto pelo botão flutuante.
+enum PhotoFlow { find, form, quick }
 
 /// Erro de foto com mensagem pronta para mostrar ao usuário.
 class PhotoException implements Exception {
@@ -137,7 +138,10 @@ class PhotoCapture {
       final id = marker?['productId'];
       return LostPhoto(
         path: file.path,
-        flow: flowName == PhotoFlow.form.name ? PhotoFlow.form : PhotoFlow.find,
+        flow: PhotoFlow.values.firstWhere(
+          (f) => f.name == flowName,
+          orElse: () => PhotoFlow.find,
+        ),
         productId: id is int ? id : null,
       );
     } catch (_) {
