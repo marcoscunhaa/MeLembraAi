@@ -104,8 +104,13 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
                                 leading: ProductThumb(photoFile: p.photoFile),
                                 title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
                                 subtitle: Text(
-                                  '${p.category ?? 'Sem categoria'} • '
-                                  '${p.purchaseCount} ${p.purchaseCount == 1 ? 'compra' : 'compras'}',
+                                  [
+                                    if (p.supplierName != null) p.supplierName!,
+                                    p.category ?? 'Sem categoria',
+                                    '${p.purchaseCount} ${p.purchaseCount == 1 ? 'compra' : 'compras'}',
+                                  ].join(' • '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                                 trailing: p.lastPrice == null
                                     ? const Icon(Icons.chevron_right)

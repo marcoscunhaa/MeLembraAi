@@ -168,6 +168,16 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
                     product.category ?? 'Sem categoria',
                     style: TextStyle(color: Colors.blueGrey.shade600),
                   ),
+                  if (product.supplierName != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: InfoBadge(
+                        icon: Icons.storefront_outlined,
+                        text: product.supplierContact == null
+                            ? product.supplierName!
+                            : '${product.supplierName} • ${product.supplierContact}',
+                      ),
+                    ),
                   if (product.barcode != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 3),

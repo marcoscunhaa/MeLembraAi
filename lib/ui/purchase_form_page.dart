@@ -81,8 +81,8 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
         _quantity.text = formatQuantity(editing.quantity);
         _notes.text = editing.notes ?? '';
         _date = editing.purchasedAt;
-      } else if (product != null && history.isNotEmpty) {
-        _supplier = _supplierById(suppliers, history.first.supplierId);
+      } else if (product != null) {
+        _supplier = _suggestedSupplier(suppliers, product, history);
       }
       _loaded = true;
     });
@@ -95,15 +95,23 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
     return null;
   }
 
+  /// Fornecedor sugerido para o produto: o da última compra; sem histórico, o que foi
+  /// cadastrado junto com o produto.
+  Supplier? _suggestedSupplier(List<Supplier> list, Product product, List<Purchase> history) {
+    if (history.isNotEmpty) return _supplierById(list, history.first.supplierId);
+    final registered = product.supplierId;
+    return registered == null ? null : _supplierById(list, registered);
+  }
+
   Future<void> _selectProduct(Product product) async {
     final history = await AppDb.instance.purchasesForProduct(product.id);
     if (!mounted) return;
     setState(() {
       _product = product;
       _history = history;
-      // Sugere o fornecedor da última compra (só em compra nova e se nenhum foi escolhido).
-      if (widget.purchase == null && _supplier == null && history.isNotEmpty) {
-        _supplier = _supplierById(_suppliers, history.first.supplierId);
+      // Sugere o fornecedor (só em compra nova e se nenhum foi escolhido).
+      if (widget.purchase == null && _supplier == null) {
+        _supplier = _suggestedSupplier(_suppliers, product, history);
       }
     });
   }
