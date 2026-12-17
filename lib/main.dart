@@ -4,7 +4,10 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'core/theme.dart';
 import 'data/database.dart';
+import 'logic/photo_capture.dart';
+import 'ui/common.dart';
 import 'ui/dashboard_page.dart';
+import 'ui/find_product_page.dart';
 import 'ui/product_form_page.dart';
 import 'ui/products_page.dart';
 import 'ui/purchase_form_page.dart';
@@ -77,6 +80,46 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
+  }
+
+  /// No Android, o sistema pode destruir o app enquanto a câmera está aberta. Ao reabrir,
+  /// a foto tirada fica guardada pelo image_picker: aqui ela é recuperada e a tela de
+  /// origem (busca por foto ou cadastro de produto) é reaberta com ela.
+  Future<void> _recoverLostPhoto() async {
+    final lost = await PhotoCapture.recoverLost();
+    if (lost == null || !mounted) return;
+
+    final error = lost.error;
+    if (error != null) {
+      showSnack(context, error);
+      return;
+    }
+    final path = lost.path;
+    if (path == null) return;
+
+    if (lost.flow == PhotoFlow.form) {
+      final id = lost.productId;
+      final product = id == null ? null : await AppDb.instance.productById(id);
+      if (!mounted) return;
+      showSnack(context, 'Foto recuperada. Confira os dados do produto e salve.');
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ProductFormPage(product: product, initialPhotoPath: path),
+        ),
+      );
+    } else {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => FindProductPage(initialPhotoPath: path)),
+      );
+    }
+  }
 
   // IndexedStack mantém as quatro abas vivas; cada uma recarrega sozinha quando o banco muda.
   static const List<Widget> _pages = [

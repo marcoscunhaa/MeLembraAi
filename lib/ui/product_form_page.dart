@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../data/database.dart';
 import '../data/models.dart';
 import '../logic/image_signature.dart';
+import '../logic/photo_capture.dart';
 import 'common.dart';
 import 'product_detail_page.dart';
 import 'scan_page.dart';
@@ -34,7 +35,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
   final _category = TextEditingController();
   final _barcode = TextEditingController();
   final _description = TextEditingController();
-  final _picker = ImagePicker();
 
   String? _pickedPath;
   String? _existingFile;
@@ -65,8 +65,16 @@ class _ProductFormPageState extends State<ProductFormPage> {
   }
 
   Future<void> _pick(ImageSource source) async {
-    final file = await _picker.pickImage(source: source, imageQuality: 85, maxWidth: 1600);
-    if (file != null && mounted) setState(() => _pickedPath = file.path);
+    try {
+      final path = await PhotoCapture.pick(
+        source,
+        flow: PhotoFlow.form,
+        productId: widget.product?.id,
+      );
+      if (path != null && mounted) setState(() => _pickedPath = path);
+    } on PhotoException catch (e) {
+      if (mounted) showSnack(context, e.message);
+    }
   }
 
   Future<void> _scan() async {
@@ -100,14 +108,17 @@ class _ProductFormPageState extends State<ProductFormPage> {
       return;
     }
     setState(() => _saving = true);
+    // Foto copiada nesta tentativa: se o banco falhar, ela é apagada para não ficar órfã.
+    String? newPhoto;
     try {
       final db = AppDb.instance;
       var photoFile = _existingFile;
       var signature = widget.product?.photoSignature;
 
       if (_pickedPath != null) {
-        photoFile = await db.savePhotoCopy(_pickedPath!);
-        final computed = await computeSignature(db.photoFile(photoFile).path);
+        newPhoto = await db.savePhotoCopy(_pickedPath!);
+        photoFile = newPhoto;
+        final computed = await computeSignature(db.photoFile(newPhoto).path);
         signature = computed.isEmpty ? null : computed;
       }
 
@@ -137,8 +148,10 @@ class _ProductFormPageState extends State<ProductFormPage> {
       if (!mounted) return;
       Navigator.pop(context, id);
     } on AppException catch (e) {
+      if (newPhoto != null) await AppDb.instance.discardPhoto(newPhoto);
       if (mounted) showSnack(context, e.message);
     } catch (e) {
+      if (newPhoto != null) await AppDb.instance.discardPhoto(newPhoto);
       if (mounted) showSnack(context, 'Não foi possível salvar: $e');
     } finally {
       if (mounted) setState(() => _saving = false);

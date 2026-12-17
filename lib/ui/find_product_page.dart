@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../data/database.dart';
 import '../logic/image_signature.dart';
+import '../logic/photo_capture.dart';
 import 'common.dart';
 import 'product_detail_page.dart';
 import 'product_form_page.dart';
@@ -15,17 +16,31 @@ import 'scan_page.dart';
 /// Fluxo rápido da loja: lê o código de barras ou fotografa o produto
 /// e abre o histórico de preços dele.
 class FindProductPage extends StatefulWidget {
-  const FindProductPage({super.key});
+  /// Foto recuperada depois que o Android destruiu o app durante a captura.
+  /// Quando informada, a análise começa assim que a tela abre.
+  final String? initialPhotoPath;
+
+  const FindProductPage({super.key, this.initialPhotoPath});
 
   @override
   State<FindProductPage> createState() => _FindProductPageState();
 }
 
 class _FindProductPageState extends State<FindProductPage> {
-  final _picker = ImagePicker();
   bool _busy = false;
   String? _photoPath;
   List<ProductMatch>? _matches;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialPhotoPath;
+    if (initial != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _analyze(initial);
+      });
+    }
+  }
 
   Future<void> _openProduct(int id) async {
     await Navigator.push(
@@ -63,15 +78,35 @@ class _FindProductPageState extends State<FindProductPage> {
   }
 
   Future<void> _byPhoto(ImageSource source) async {
-    final file = await _picker.pickImage(source: source, imageQuality: 85, maxWidth: 1024);
-    if (file == null || !mounted) return;
+    if (_busy) return;
+    setState(() => _busy = true);
+
+    String? path;
+    try {
+      path = await PhotoCapture.pick(source, flow: PhotoFlow.find, maxWidth: 1024);
+    } on PhotoException catch (e) {
+      if (mounted) showSnack(context, e.message);
+    }
+
+    if (path == null || !mounted) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    await _analyze(path);
+  }
+
+  Future<void> _analyze(String path) async {
     setState(() {
       _busy = true;
-      _photoPath = file.path;
+      _photoPath = path;
       _matches = null;
     });
     try {
-      final signature = await computeSignature(file.path);
+      final signature = await computeSignature(path);
+      if (signature.isEmpty) {
+        if (mounted) showSnack(context, 'Não foi possível ler esta imagem. Tente outra foto.');
+        return;
+      }
       final products = await AppDb.instance.products();
       final matches = rankProducts(signature, products);
       if (mounted) setState(() => _matches = matches);

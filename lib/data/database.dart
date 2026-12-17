@@ -212,6 +212,9 @@ class AppDb extends ChangeNotifier {
     return name;
   }
 
+  /// Apaga uma foto copiada para a pasta do app que não chegou a ser usada.
+  Future<void> discardPhoto(String? name) => _deletePhoto(name);
+
   Future<void> _deletePhoto(String? name) async {
     if (name == null || name.isEmpty) return;
     try {
