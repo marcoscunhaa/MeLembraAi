@@ -108,7 +108,7 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
                       TextSpan(
                         children: [
                           TextSpan(text: 'Me Lembra '),
-                          TextSpan(text: 'Aí', style: TextStyle(color: blue)),
+                          TextSpan(text: 'Aí', style: TextStyle(color: Color(0xFFE8267D))),
                         ],
                       ),
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: navy, letterSpacing: -0.5),
