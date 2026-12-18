@@ -1,4 +1,4 @@
-# PreçoCerto — Flutter / Android
+# Me Lembra Aí — Flutter / Android
 
 Aplicativo local-first para lojistas acompanharem **quanto pagam** pelos produtos que revendem.
 Cadastre produto e fornecedor, registre cada compra e, na reposição, o app mostra o histórico:

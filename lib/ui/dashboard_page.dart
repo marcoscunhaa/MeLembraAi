@@ -95,13 +95,23 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
         children: [
           Row(
             children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset('assets/brand/logo_mark.png', width: 46, height: 46),
+              ),
+              const SizedBox(width: 12),
               const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'PreçoCerto',
-                      style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: navy),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(text: 'Me Lembra '),
+                          TextSpan(text: 'Aí', style: TextStyle(color: blue)),
+                        ],
+                      ),
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: navy, letterSpacing: -0.5),
                     ),
                     Text('Seu histórico de preços de compra'),
                   ],

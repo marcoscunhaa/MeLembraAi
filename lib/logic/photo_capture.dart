@@ -36,7 +36,7 @@ String describePickError(PlatformException e) {
   switch (e.code) {
     case 'camera_access_denied':
       return 'Sem permissão para usar a câmera. Libere em Configurações do Android '
-          '> Apps > PreçoCerto > Permissões > Câmera.';
+          '> Apps > Me Lembra Aí > Permissões > Câmera.';
     case 'already_active':
       return 'A câmera ainda está aberta. Aguarde um instante e tente de novo.';
     default:

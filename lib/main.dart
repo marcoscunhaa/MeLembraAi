@@ -23,16 +23,16 @@ Future<void> main() async {
     runApp(StartupErrorApp(error: e));
     return;
   }
-  runApp(const PrecoCertoApp());
+  runApp(const MeLembraAiApp());
 }
 
-class PrecoCertoApp extends StatelessWidget {
-  const PrecoCertoApp({super.key});
+class MeLembraAiApp extends StatelessWidget {
+  const MeLembraAiApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'PreçoCerto',
+      title: 'Me Lembra Aí',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: const Locale('pt', 'BR'),

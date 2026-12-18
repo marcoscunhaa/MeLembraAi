@@ -163,7 +163,7 @@ UPDATE products SET supplier_id = (
       });
 
       final out = StringBuffer()
-        ..writeln('-- PrecoCerto | data.sql gerado automaticamente. Não edite manualmente.')
+        ..writeln('-- Me Lembra Aí | data.sql gerado automaticamente. Não edite manualmente.')
         ..writeln('-- Atualizado em ${DateTime.now().toIso8601String()}')
         ..writeln('-- schema-version: $kSchemaVersion');
       for (final statement in kSchemaStatements) {
