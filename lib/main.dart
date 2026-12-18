@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -19,6 +21,8 @@ Future<void> main() async {
   try {
     await initializeDateFormatting('pt_BR');
     await AppDb.instance.init();
+    // Fotos antigas ganham a assinatura nova (recorte do produto) sem travar a abertura.
+    unawaited(AppDb.instance.reindexSignatures());
   } catch (e) {
     runApp(StartupErrorApp(error: e));
     return;

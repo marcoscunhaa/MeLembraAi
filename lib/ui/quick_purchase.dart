@@ -301,6 +301,8 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
   Product? _product; // produto já cadastrado (reconhecido ou escolhido)
   int? _rejectedId; // produto que o app sugeriu e o usuário disse que não era
   List<double>? _signature;
+  Uint8List? _preview;
+  bool _usedFallback = false;
   bool _recognizing = false;
   bool _autoMatched = false;
   bool _barcodeFound = false;
@@ -371,12 +373,17 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     final path = widget.photoPath;
     if (path != null) {
       try {
-        final signature = await computeSignature(path);
+        final analysis = await analyzePhoto(path);
         if (!mounted) return;
-        if (signature.isNotEmpty) {
+        if (analysis.isValid) {
+          final signature = analysis.signature;
           _signature = signature;
           final result = recognizePhoto(signature, products);
-          setState(() => _candidates = result.candidates);
+          setState(() {
+            _candidates = result.candidates;
+            _preview = analysis.preview.isEmpty ? null : analysis.preview;
+            _usedFallback = analysis.usedFallback;
+          });
           // Só preenche sozinho se o usuário ainda não escolheu nem começou a digitar.
           final auto = result.auto;
           if (auto != null && _product == null && _name.text.trim().isEmpty) {
@@ -524,7 +531,9 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
   Widget _thumb() {
     final path = widget.photoPath;
     Widget child;
-    if (path != null) {
+    if (_preview != null) {
+      child = Image.memory(_preview!, width: 64, height: 64, fit: BoxFit.cover, gaplessPlayback: true);
+    } else if (path != null) {
       child = Image.file(
         File(path),
         width: 64,
@@ -577,7 +586,9 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
       key = 'new-photo';
       badge = InfoBadge(
         icon: Icons.add_circle_outline,
-        text: _candidates.isEmpty ? 'Produto novo: preencha o nome' : 'Confira os parecidos ou crie um novo',
+        text: _candidates.isEmpty
+            ? (_usedFallback ? 'Produto novo (centralize o produto na foto)' : 'Produto novo: preencha o nome')
+            : 'Confira os parecidos ou crie um novo',
       );
     } else if (widget.barcode != null) {
       key = 'new-barcode';

@@ -5,18 +5,17 @@ import 'package:precocerto/data/models.dart';
 import 'package:precocerto/logic/image_signature.dart';
 import 'package:precocerto/logic/quick_match.dart';
 
-/// Assinatura sintética no formato do app: 48 (grade de cor) + 12 (matiz) + 64 (luminância).
-/// [inverse] inverte grade e luminância, o oposto exato da assinatura normal.
-List<double> sig({bool inverse = false, List<double>? hue}) {
-  final grid = List.generate(48, (i) {
+/// Assinatura sintética no formato do app (40 valores: matiz, classes de cor, anéis, estatísticas,
+/// histograma de brilho). [inverse] a torna o oposto de uma assinatura normal.
+List<double> sig({bool inverse = false, List<double>? hue, double ringShift = 0, bool peakedValues = false}) {
+  final classes = inverse ? [0.1, 0.2, 0.2, 0.5] : [0.5, 0.2, 0.2, 0.1];
+  final rings = List.generate(12, (i) {
     final v = (math.sin(i * 0.9) + 1) / 2;
-    return inverse ? 1 - v : v;
+    return (inverse ? 1 - v : v) + ringShift;
   });
-  final lum = List.generate(64, (i) {
-    final v = (math.cos(i * 0.7) + 1) / 2;
-    return inverse ? 1 - v : v;
-  });
-  return [...grid, ...(hue ?? List.filled(12, 1 / 12)), ...lum];
+  final stats = inverse ? [0.9, 0.9, 0.9, 0.9, 0.9, 0.9] : [0.4, 0.4, 0.4, 0.4, 0.4, 0.4];
+  final values = (peakedValues || inverse) ? [1.0, 0, 0, 0, 0, 0] : List.filled(6, 1 / 6);
+  return [...(hue ?? List.filled(12, 1 / 12)), ...classes, ...rings, ...stats, ...values];
 }
 
 List<double> hueOf(Map<int, double> values) {
@@ -60,11 +59,12 @@ void main() {
     });
 
     test('semelhança média: mostra como candidato, mas não preenche sozinho', () {
-      // Grade e luminância iguais (0,70) + matiz com 10% de interseção (0,03) = 0,73.
+      // Cor com matiz diferente (0,2625) + anéis 0,2 mais claros (0,10) + brilho concentrado (0,025)
+      // + estatísticas (0,10) + formato (0,15) = 0,6375.
       final query = sig(hue: hueOf({0: 1}));
-      final similar = sig(hue: hueOf({0: 0.1, 1: 0.9}));
+      final similar = sig(hue: hueOf({6: 1}), ringShift: 0.2, peakedValues: true);
       final result = recognizePhoto(query, [product(1, 'Zíper', signature: similar)]);
-      expect(result.candidates.single.score, closeTo(0.73, 0.001));
+      expect(result.candidates.single.score, closeTo(0.6375, 0.001));
       expect(result.auto, isNull);
       expect(result.found, isTrue);
     });

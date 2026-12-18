@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../logic/image_signature.dart';
 import '../logic/supplier_match.dart';
 import 'models.dart';
 
@@ -220,6 +221,38 @@ UPDATE products SET supplier_id = (
   // ---------------------------------------------------------------------------
 
   File photoFile(String name) => File(p.join(photosDir, name));
+
+  /// Recalcula a assinatura das fotos cadastradas com um formato antigo (o reconhecimento agora
+  /// recorta só o produto). Roda em segundo plano na abertura do app; devolve quantas atualizou.
+  Future<int> reindexSignatures() async {
+    final rows = await db.query(
+      'products',
+      columns: ['id', 'photo_path', 'photo_signature'],
+      where: 'photo_path IS NOT NULL',
+    );
+    var updated = 0;
+    for (final row in rows) {
+      final current = decodeSignature(row['photo_signature']);
+      if (current != null && current.length == kSignatureLength) continue;
+      try {
+        final file = photoFile(row['photo_path'] as String);
+        if (!await file.exists()) continue;
+        final signature = await computeSignature(file.path);
+        if (signature.length != kSignatureLength) continue;
+        await db.update(
+          'products',
+          {'photo_signature': encodeSignature(signature)},
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+        updated++;
+      } catch (_) {
+        // Foto ilegível: o produto continua cadastrado, só não aparece na busca por foto.
+      }
+    }
+    if (updated > 0) await exportSql();
+    return updated;
+  }
 
   /// Copia a foto escolhida (que fica em cache) para a pasta permanente do app.
   Future<String> savePhotoCopy(String sourcePath) async {
