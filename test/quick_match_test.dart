@@ -8,13 +8,13 @@ import 'package:precocerto/logic/quick_match.dart';
 /// Assinatura sintética no formato do app (40 valores: matiz, classes de cor, anéis, estatísticas,
 /// histograma de brilho). [inverse] a torna o oposto de uma assinatura normal.
 List<double> sig({bool inverse = false, List<double>? hue, double ringShift = 0, bool peakedValues = false}) {
-  final classes = inverse ? [0.1, 0.2, 0.2, 0.5] : [0.5, 0.2, 0.2, 0.1];
+  final classes = inverse ? <double>[0.1, 0.2, 0.2, 0.5] : <double>[0.5, 0.2, 0.2, 0.1];
   final rings = List.generate(12, (i) {
     final v = (math.sin(i * 0.9) + 1) / 2;
     return (inverse ? 1 - v : v) + ringShift;
   });
-  final stats = inverse ? [0.9, 0.9, 0.9, 0.9, 0.9, 0.9] : [0.4, 0.4, 0.4, 0.4, 0.4, 0.4];
-  final values = (peakedValues || inverse) ? [1.0, 0, 0, 0, 0, 0] : List.filled(6, 1 / 6);
+  final stats = inverse ? List<double>.filled(6, 0.9) : List<double>.filled(6, 0.4);
+  final values = (peakedValues || inverse) ? <double>[1, 0, 0, 0, 0, 0] : List<double>.filled(6, 1 / 6);
   return [...(hue ?? List.filled(12, 1 / 12)), ...classes, ...rings, ...stats, ...values];
 }
 
