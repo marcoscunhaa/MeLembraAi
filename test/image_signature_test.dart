@@ -32,7 +32,7 @@ Uint8List scene({
       final ry = -dx * math.sin(angle) + dy * math.cos(angle);
       if (rx.abs() <= 28 && ry.abs() <= 40) {
         // Faixa clara no meio do produto (rótulo).
-        c = ry.abs() < 8 ? [245, 245, 245] : color;
+        c = (ry.abs() < 8 && rx.abs() < 18) ? [245, 245, 245] : color;
       }
       image.setPixelRgb(x, y, c[0], c[1], c[2]);
     }
@@ -49,6 +49,13 @@ List<double> fakeSignature(int seed) {
   }
   for (var i = 0; i < 12; i++) {
     values[i] /= hueSum;
+  }
+  var valueSum = 0.0;
+  for (var i = 34; i < 40; i++) {
+    valueSum += values[i];
+  }
+  for (var i = 34; i < 40; i++) {
+    values[i] /= valueSum;
   }
   var classSum = 0.0;
   for (var i = 12; i < 16; i++) {
@@ -151,7 +158,7 @@ void main() {
       final red = analyzePhotoSync(scene(color: [210, 40, 40], variant: 1));
       final same = signatureSimilarity(blue.signature, blueRotated.signature);
       final other = signatureSimilarity(blue.signature, red.signature);
-      expect(same - other, greaterThan(0.15));
+      expect(same - other, greaterThan(0.25));
       expect(other, lessThan(kSignatureCandidateCeiling));
     });
 

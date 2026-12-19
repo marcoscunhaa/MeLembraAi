@@ -555,7 +555,7 @@ double signatureSimilarity(List<double> a, List<double> b) {
   }
   final classSim = _intersection(a, b, _hueEnd, _classEnd);
   final colored = math.min(a[_hueEnd], b[_hueEnd]);
-  final colorSim = colored * (0.5 * hueSim + 0.5 * classSim) + (1 - colored) * classSim;
+  final colorSim = colored * (0.8 * hueSim + 0.2 * classSim) + (1 - colored) * classSim;
 
   var ringDiff = 0.0;
   for (var i = _ringStart; i < _ringEnd; i++) {
@@ -568,10 +568,11 @@ double signatureSimilarity(List<double> a, List<double> b) {
   final statDiff = ((a[28] - b[28]).abs() + (a[29] - b[29]).abs() + (a[30] - b[30]).abs() + (a[33] - b[33]).abs()) / 4;
   final statSim = 1 - _clamp01(statDiff * 3);
 
-  final shapeDiff = ((a[31] - b[31]).abs() + (a[32] - b[32]).abs()) / 2;
-  final shapeSim = 1 - _clamp01(shapeDiff * 2.5);
+  // Só o alongamento entra: o perímetro em pixels varia com a rotação e não é confiável.
+  final shapeSim = 1 - _clamp01((a[31] - b[31]).abs() * 1.5);
 
-  return 0.35 * colorSim + 0.25 * ringSim + 0.15 * valueSim + 0.10 * statSim + 0.15 * shapeSim;
+  // A cor domina: é o que mais resiste a girar a câmera. Anéis (disposição das cores) pesam pouco.
+  return 0.55 * colorSim + 0.10 * ringSim + 0.15 * valueSim + 0.08 * statSim + 0.12 * shapeSim;
 }
 
 class ProductMatch {

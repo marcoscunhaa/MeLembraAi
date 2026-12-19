@@ -59,12 +59,12 @@ void main() {
     });
 
     test('semelhança média: mostra como candidato, mas não preenche sozinho', () {
-      // Cor com matiz diferente (0,2625) + anéis 0,2 mais claros (0,10) + brilho concentrado (0,025)
-      // + estatísticas (0,10) + formato (0,15) = 0,6375.
+      // Cor com matiz diferente (0,55 x 0,6 = 0,33) + anéis 0,1 mais claros (0,10 x 0,7 = 0,07)
+      // + brilho concentrado (0,15 x 1/6 = 0,025) + estatísticas (0,08) + formato (0,12) = 0,625.
       final query = sig(hue: hueOf({0: 1}));
-      final similar = sig(hue: hueOf({6: 1}), ringShift: 0.2, peakedValues: true);
+      final similar = sig(hue: hueOf({6: 1}), ringShift: 0.1, peakedValues: true);
       final result = recognizePhoto(query, [product(1, 'Zíper', signature: similar)]);
-      expect(result.candidates.single.score, closeTo(0.6375, 0.001));
+      expect(result.candidates.single.score, closeTo(0.625, 0.001));
       expect(result.auto, isNull);
       expect(result.found, isTrue);
     });
