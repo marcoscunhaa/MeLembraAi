@@ -9,6 +9,13 @@ class AppException implements Exception {
   String toString() => message;
 }
 
+/// Ids gravados por um lançamento rápido de compra.
+class QuickPurchaseResult {
+  final int productId;
+  final int purchaseId;
+  const QuickPurchaseResult({required this.productId, required this.purchaseId});
+}
+
 String? _clean(Object? v) {
   if (v == null) return null;
   final s = v.toString().trim();
@@ -24,6 +31,9 @@ class Supplier {
   final String? notes;
   final int purchaseCount;
 
+  /// Quantos produtos têm este fornecedor cadastrado como o seu fornecedor.
+  final int productCount;
+
   const Supplier({
     required this.id,
     required this.name,
@@ -32,6 +42,7 @@ class Supplier {
     this.email,
     this.notes,
     this.purchaseCount = 0,
+    this.productCount = 0,
   });
 
   factory Supplier.fromMap(Map<String, Object?> m) => Supplier(
@@ -42,6 +53,7 @@ class Supplier {
         email: _clean(m['email']),
         notes: _clean(m['notes']),
         purchaseCount: (m['purchase_count'] as num?)?.toInt() ?? 0,
+        productCount: (m['product_count'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -60,6 +72,11 @@ class Product {
   final int purchaseCount;
   final double? lastPrice;
 
+  /// Fornecedor cadastrado junto com o produto (pode ser null em produtos antigos).
+  final int? supplierId;
+  final String? supplierName;
+  final String? supplierContact;
+
   const Product({
     required this.id,
     required this.name,
@@ -70,6 +87,9 @@ class Product {
     this.photoSignature,
     this.purchaseCount = 0,
     this.lastPrice,
+    this.supplierId,
+    this.supplierName,
+    this.supplierContact,
   });
 
   factory Product.fromMap(Map<String, Object?> m) => Product(
@@ -82,6 +102,9 @@ class Product {
         photoSignature: decodeSignature(m['photo_signature']),
         purchaseCount: (m['purchase_count'] as num?)?.toInt() ?? 0,
         lastPrice: (m['last_price'] as num?)?.toDouble(),
+        supplierId: (m['supplier_id'] as num?)?.toInt(),
+        supplierName: _clean(m['supplier_name']),
+        supplierContact: _clean(m['supplier_contact']),
       );
 }
 

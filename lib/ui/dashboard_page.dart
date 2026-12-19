@@ -8,7 +8,6 @@ import '../logic/analytics.dart';
 import 'charts.dart';
 import 'common.dart';
 import 'data_page.dart';
-import 'find_product_page.dart';
 import 'product_detail_page.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -58,10 +57,6 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
     );
   }
 
-  Future<void> _openFind() async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => const FindProductPage()));
-  }
-
   Future<void> _openData() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const DataPage()));
   }
@@ -100,13 +95,23 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
         children: [
           Row(
             children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset('assets/brand/logo_mark.png', width: 46, height: 46),
+              ),
+              const SizedBox(width: 12),
               const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'PreçoCerto',
-                      style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: navy),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(text: 'Me Lembra '),
+                          TextSpan(text: 'Aí', style: TextStyle(color: Color(0xFFE8267D))),
+                        ],
+                      ),
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: navy, letterSpacing: -0.5),
                     ),
                     Text('Seu histórico de preços de compra'),
                   ],
@@ -120,40 +125,6 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
             ],
           ),
           const SizedBox(height: 16),
-          Card(
-            color: navy,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: _openFind,
-              child: const Padding(
-                padding: EdgeInsets.all(18),
-                child: Row(
-                  children: [
-                    Icon(Icons.manage_search, color: gold, size: 34),
-                    SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Buscar produto',
-                            style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900),
-                          ),
-                          SizedBox(height: 2),
-                          Text(
-                            'Leia o código de barras ou fotografe o item e veja todo o histórico.',
-                            style: TextStyle(color: Colors.white70),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.chevron_right, color: Colors.white),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
           StatGrid(
             children: [
               StatCard(
@@ -175,8 +146,8 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
                 child: EmptyState(
                   icon: Icons.insights_outlined,
                   title: 'Seu painel começa aqui',
-                  message: 'Cadastre produtos e fornecedores e registre suas compras. '
-                      'Os gráficos e alertas de preço aparecem automaticamente.',
+                  message: 'Toque em "Adicionar compra", fotografe o produto ou leia o código de barras '
+                      'e informe o preço. Os gráficos e alertas de preço aparecem automaticamente.',
                 ),
               ),
             )

@@ -136,7 +136,10 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
               ),
             ),
             if (summary.supplierCount > 1) ..._suppliers(),
-            const SectionTitle('Histórico de compras'),
+            const SectionTitle(
+              'Histórico de compras',
+              subtitle: 'Com quem você comprou, quanto pagou e quando',
+            ),
             for (final d in deltas) ...[
               _historyTile(d),
               const SizedBox(height: 8),
@@ -168,6 +171,16 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
                     product.category ?? 'Sem categoria',
                     style: TextStyle(color: Colors.blueGrey.shade600),
                   ),
+                  if (product.supplierName != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: InfoBadge(
+                        icon: Icons.storefront_outlined,
+                        text: product.supplierContact == null
+                            ? product.supplierName!
+                            : '${product.supplierName} • ${product.supplierContact}',
+                      ),
+                    ),
                   if (product.barcode != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
@@ -397,8 +410,21 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
-              Text(p.supplierName ?? '', style: TextStyle(color: Colors.blueGrey.shade700)),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Icon(Icons.storefront_outlined, size: 17, color: blue),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      p.supplierName ?? 'Fornecedor não informado',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: navy),
+                    ),
+                  ),
+                ],
+              ),
               if (d.supplierChanged)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

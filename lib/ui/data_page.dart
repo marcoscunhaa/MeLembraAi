@@ -55,7 +55,7 @@ class _DataPageState extends State<DataPage> with DbAutoRefresh<DataPage> {
     try {
       await db.exportSql();
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(db.sqlPath)], text: 'Backup PreçoCerto (data.sql)'),
+        ShareParams(files: [XFile(db.sqlPath)], text: 'Backup Me Lembra Aí (data.sql)'),
       );
     } catch (e) {
       if (mounted) showSnack(context, 'Não foi possível compartilhar: $e');

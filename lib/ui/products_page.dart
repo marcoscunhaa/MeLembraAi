@@ -66,7 +66,7 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
             controller: _search,
             onChanged: (_) => reload(),
             decoration: InputDecoration(
-              hintText: 'Buscar por nome, categoria ou código',
+              hintText: 'Buscar por produto, fornecedor, categoria ou código',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: IconButton(
                 tooltip: 'Buscar por foto ou código de barras',
@@ -85,7 +85,8 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
                           icon: Icons.inventory_2_outlined,
                           title: _search.text.trim().isEmpty ? 'Nenhum produto' : 'Nada encontrado',
                           message: _search.text.trim().isEmpty
-                              ? 'Cadastre seus produtos para acompanhar o preço de cada compra.'
+                              ? 'Toque em "Adicionar compra" para lançar a primeira compra. '
+                                  'O produto é cadastrado junto.'
                               : 'Tente outro termo ou busque pela foto do produto.',
                         ),
                       )
@@ -104,8 +105,13 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
                                 leading: ProductThumb(photoFile: p.photoFile),
                                 title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
                                 subtitle: Text(
-                                  '${p.category ?? 'Sem categoria'} • '
-                                  '${p.purchaseCount} ${p.purchaseCount == 1 ? 'compra' : 'compras'}',
+                                  [
+                                    if (p.supplierName != null) p.supplierName!,
+                                    p.category ?? 'Sem categoria',
+                                    '${p.purchaseCount} ${p.purchaseCount == 1 ? 'compra' : 'compras'}',
+                                  ].join(' • '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                                 trailing: p.lastPrice == null
                                     ? const Icon(Icons.chevron_right)

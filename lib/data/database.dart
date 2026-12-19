@@ -5,15 +5,17 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../logic/image_signature.dart';
+import '../logic/supplier_match.dart';
 import 'models.dart';
 
-const int kSchemaVersion = 2;
+const int kSchemaVersion = 3;
 
 /// Cada statement fica em uma única linha: o mesmo texto vai para o banco (onCreate)
 /// e para o cabeçalho do data.sql.
 const List<String> kSchemaStatements = [
   'CREATE TABLE IF NOT EXISTS suppliers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, contact TEXT, phone TEXT, email TEXT, notes TEXT, created_at TEXT NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, barcode TEXT UNIQUE, description TEXT, photo_path TEXT, photo_signature TEXT, created_at TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, barcode TEXT UNIQUE, description TEXT, photo_path TEXT, photo_signature TEXT, supplier_id INTEGER REFERENCES suppliers(id), created_at TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, unit_price REAL NOT NULL, quantity REAL NOT NULL, purchased_at TEXT NOT NULL, notes TEXT, FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(supplier_id) REFERENCES suppliers(id))',
   'CREATE INDEX IF NOT EXISTS idx_purchases_product_date ON purchases(product_id, purchased_at)',
 ];
@@ -65,6 +67,11 @@ class AppDb extends ChangeNotifier {
         if (oldVersion < 2) {
           await d.execute('ALTER TABLE products ADD COLUMN photo_signature TEXT');
         }
+        if (oldVersion < 3) {
+          await d.execute(
+              'ALTER TABLE products ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
+          await _backfillProductSuppliers(d);
+        }
       },
     );
 
@@ -78,6 +85,14 @@ class AppDb extends ChangeNotifier {
 
   Future<int> count(String table) async =>
       Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM $table')) ?? 0;
+
+  /// Produtos antigos (anteriores ao fornecedor no cadastro) ficam com o fornecedor da
+  /// compra mais recente, para o campo já aparecer preenchido. Só mexe em quem ainda não tem.
+  Future<void> _backfillProductSuppliers(DatabaseExecutor ex) => ex.execute('''
+UPDATE products SET supplier_id = (
+  SELECT h.supplier_id FROM purchases h WHERE h.product_id = products.id
+  ORDER BY h.purchased_at DESC, h.id DESC LIMIT 1
+) WHERE supplier_id IS NULL''');
 
   Future<void> _restoreIfEmpty() async {
     final counts = [
@@ -108,10 +123,14 @@ class AppDb extends ChangeNotifier {
         .where(_restorableLine.hasMatch)
         .toList();
     if (statements.isEmpty) return 0;
+    // data.sql de versões antigas não tem o fornecedor do produto: nesse caso ele é reconstruído.
+    final versionMatch = RegExp(r'^-- schema-version: (\d+)', multiLine: true).firstMatch(text);
+    final fileVersion = int.tryParse(versionMatch?.group(1) ?? '') ?? 1;
     await db.transaction((txn) async {
       for (final statement in statements) {
         await txn.execute(statement);
       }
+      if (fileVersion < 3) await _backfillProductSuppliers(txn);
     });
     notifyListeners();
     return statements.length;
@@ -145,7 +164,7 @@ class AppDb extends ChangeNotifier {
       });
 
       final out = StringBuffer()
-        ..writeln('-- PrecoCerto | data.sql gerado automaticamente. Não edite manualmente.')
+        ..writeln('-- Me Lembra Aí | data.sql gerado automaticamente. Não edite manualmente.')
         ..writeln('-- Atualizado em ${DateTime.now().toIso8601String()}')
         ..writeln('-- schema-version: $kSchemaVersion');
       for (final statement in kSchemaStatements) {
@@ -203,6 +222,38 @@ class AppDb extends ChangeNotifier {
 
   File photoFile(String name) => File(p.join(photosDir, name));
 
+  /// Recalcula a assinatura das fotos cadastradas com um formato antigo (o reconhecimento agora
+  /// recorta só o produto). Roda em segundo plano na abertura do app; devolve quantas atualizou.
+  Future<int> reindexSignatures() async {
+    final rows = await db.query(
+      'products',
+      columns: ['id', 'photo_path', 'photo_signature'],
+      where: 'photo_path IS NOT NULL',
+    );
+    var updated = 0;
+    for (final row in rows) {
+      final current = decodeSignature(row['photo_signature']);
+      if (current != null && current.length == kSignatureLength) continue;
+      try {
+        final file = photoFile(row['photo_path'] as String);
+        if (!await file.exists()) continue;
+        final signature = await computeSignature(file.path);
+        if (signature.length != kSignatureLength) continue;
+        await db.update(
+          'products',
+          {'photo_signature': encodeSignature(signature)},
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+        updated++;
+      } catch (_) {
+        // Foto ilegível: o produto continua cadastrado, só não aparece na busca por foto.
+      }
+    }
+    if (updated > 0) await exportSql();
+    return updated;
+  }
+
   /// Copia a foto escolhida (que fica em cache) para a pasta permanente do app.
   Future<String> savePhotoCopy(String sourcePath) async {
     var ext = p.extension(sourcePath).toLowerCase();
@@ -211,6 +262,9 @@ class AppDb extends ChangeNotifier {
     await File(sourcePath).copy(p.join(photosDir, name));
     return name;
   }
+
+  /// Apaga uma foto copiada para a pasta do app que não chegou a ser usada.
+  Future<void> discardPhoto(String? name) => _deletePhoto(name);
 
   Future<void> _deletePhoto(String? name) async {
     if (name == null || name.isEmpty) return;
@@ -226,10 +280,13 @@ class AppDb extends ChangeNotifier {
 
   static const String _productSelect = '''
 SELECT p.*,
+  sp.name AS supplier_name,
+  sp.contact AS supplier_contact,
   (SELECT COUNT(*) FROM purchases h WHERE h.product_id = p.id) AS purchase_count,
   (SELECT h.unit_price FROM purchases h WHERE h.product_id = p.id
      ORDER BY h.purchased_at DESC, h.id DESC LIMIT 1) AS last_price
-FROM products p''';
+FROM products p
+LEFT JOIN suppliers sp ON sp.id = p.supplier_id''';
 
   static const String _purchaseSelect = '''
 SELECT h.*, p.name AS product_name, s.name AS supplier_name
@@ -247,9 +304,9 @@ JOIN suppliers s ON s.id = h.supplier_id''';
     var where = '';
     final args = <Object?>[];
     if (term.isNotEmpty) {
-      where = r"WHERE p.name LIKE ? ESCAPE '\' OR p.barcode LIKE ? ESCAPE '\' OR p.category LIKE ? ESCAPE '\'";
+      where = r"WHERE p.name LIKE ? ESCAPE '\' OR p.barcode LIKE ? ESCAPE '\' OR p.category LIKE ? ESCAPE '\' OR sp.name LIKE ? ESCAPE '\'";
       final like = '%${_escapeLike(term)}%';
-      args.addAll([like, like, like]);
+      args.addAll([like, like, like, like]);
     }
     final rows = await db.rawQuery(
       '$_productSelect $where ORDER BY p.name COLLATE NOCASE',
@@ -270,7 +327,9 @@ JOIN suppliers s ON s.id = h.supplier_id''';
 
   Future<List<Supplier>> suppliers() async {
     final rows = await db.rawQuery('''
-SELECT s.*, (SELECT COUNT(*) FROM purchases h WHERE h.supplier_id = s.id) AS purchase_count
+SELECT s.*,
+  (SELECT COUNT(*) FROM purchases h WHERE h.supplier_id = s.id) AS purchase_count,
+  (SELECT COUNT(*) FROM products p WHERE p.supplier_id = s.id) AS product_count
 FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     return rows.map(Supplier.fromMap).toList();
   }
@@ -350,8 +409,37 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
           throw const AppException(
               'Este fornecedor possui compras vinculadas e não pode ser excluído.');
         }
-        await db.delete('suppliers', where: 'id = ?', whereArgs: [id]);
+        // Os produtos que apontavam para ele ficam sem fornecedor (e não bloqueiam a exclusão).
+        await db.transaction((txn) async {
+          await txn.update('products', {'supplier_id': null},
+              where: 'supplier_id = ?', whereArgs: [id]);
+          await txn.delete('suppliers', where: 'id = ?', whereArgs: [id]);
+        });
       });
+
+  /// Fornecedor com o mesmo nome (ignora maiúsculas, acentos e espaços repetidos) ou novo.
+  /// Se [contact] vier preenchido e for diferente do atual, atualiza o contato do fornecedor.
+  /// Nome em branco = produto sem fornecedor (devolve null).
+  Future<int?> _resolveSupplier(DatabaseExecutor ex, String? name, String? contact) async {
+    final cleanName = _nullIfBlank(name);
+    if (cleanName == null) return null;
+    final newContact = _nullIfBlank(contact);
+    final key = supplierKey(cleanName);
+
+    final rows = await ex.query('suppliers', columns: ['id', 'name', 'contact']);
+    for (final row in rows) {
+      if (supplierKey(row['name'] as String) != key) continue;
+      if (newContact != null && newContact != row['contact']) {
+        await ex.update('suppliers', {'contact': newContact},
+            where: 'id = ?', whereArgs: [row['id']]);
+      }
+      return row['id'] as int;
+    }
+    return ex.insert('suppliers', {
+      ..._supplierMap(name: cleanName, contact: newContact),
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // Produtos
@@ -364,6 +452,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? description,
     String? photoFile,
     List<double>? photoSignature,
+    int? supplierId,
   }) =>
       {
         'name': name.trim(),
@@ -373,8 +462,11 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
         'photo_path': photoFile,
         'photo_signature':
             (photoSignature == null || photoSignature.isEmpty) ? null : encodeSignature(photoSignature),
+        'supplier_id': supplierId,
       };
 
+  /// Cadastra o produto e, na mesma transação, o fornecedor informado:
+  /// reaproveita um fornecedor de mesmo nome ou cria um novo. Contato é opcional.
   Future<int> addProduct({
     required String name,
     String? category,
@@ -382,19 +474,27 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? description,
     String? photoFile,
     List<double>? photoSignature,
+    String? supplierName,
+    String? supplierContact,
   }) =>
-      _write(() => db.insert('products', {
-            ..._productMap(
-              name: name,
-              category: category,
-              barcode: barcode,
-              description: description,
-              photoFile: photoFile,
-              photoSignature: photoSignature,
-            ),
-            'created_at': DateTime.now().toIso8601String(),
+      _write(() => db.transaction((txn) async {
+            final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
+            return txn.insert('products', {
+              ..._productMap(
+                name: name,
+                category: category,
+                barcode: barcode,
+                description: description,
+                photoFile: photoFile,
+                photoSignature: photoSignature,
+                supplierId: supplierId,
+              ),
+              'created_at': DateTime.now().toIso8601String(),
+            });
           }));
 
+  /// Atualiza o produto e o vínculo com o fornecedor. Nome do fornecedor em branco
+  /// remove o vínculo (o fornecedor em si continua cadastrado).
   Future<void> updateProduct(
     int id, {
     required String name,
@@ -403,22 +503,28 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? description,
     String? photoFile,
     List<double>? photoSignature,
+    String? supplierName,
+    String? supplierContact,
   }) =>
       _write(() async {
         final old = await db.query('products', columns: ['photo_path'], where: 'id = ?', whereArgs: [id]);
-        await db.update(
-          'products',
-          _productMap(
-            name: name,
-            category: category,
-            barcode: barcode,
-            description: description,
-            photoFile: photoFile,
-            photoSignature: photoSignature,
-          ),
-          where: 'id = ?',
-          whereArgs: [id],
-        );
+        await db.transaction((txn) async {
+          final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
+          await txn.update(
+            'products',
+            _productMap(
+              name: name,
+              category: category,
+              barcode: barcode,
+              description: description,
+              photoFile: photoFile,
+              photoSignature: photoSignature,
+              supplierId: supplierId,
+            ),
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        });
         final oldPhoto = old.isEmpty ? null : old.first['photo_path'] as String?;
         if (oldPhoto != null && oldPhoto != photoFile) {
           await _deletePhoto(oldPhoto);
@@ -479,6 +585,79 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
               notes: notes,
             ),
           ));
+
+  /// Lança uma compra de uma vez só, sem passar por cadastros separados: produto (existente
+  /// em [productId] ou novo a partir de [productName]), fornecedor (reaproveitado pelo nome ou
+  /// novo) e a compra, tudo na mesma transação. Se algo falhar, nada fica gravado.
+  ///
+  /// Em produto já cadastrado, completa o que faltava (fornecedor e foto) sem sobrescrever.
+  /// [photoFile] deve ser um arquivo já copiado para a pasta do app (savePhotoCopy).
+  Future<QuickPurchaseResult> addQuickPurchase({
+    int? productId,
+    String? productName,
+    String? category,
+    String? barcode,
+    String? photoFile,
+    List<double>? photoSignature,
+    required String supplierName,
+    String? supplierContact,
+    required double unitPrice,
+    required double quantity,
+    required DateTime purchasedAt,
+    String? notes,
+  }) =>
+      _write(() => db.transaction((txn) async {
+            final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
+            if (supplierId == null) throw const AppException('Informe o fornecedor.');
+
+            var pid = productId;
+            if (pid == null) {
+              final name = _nullIfBlank(productName);
+              if (name == null) throw const AppException('Informe o nome do produto.');
+              pid = await txn.insert('products', {
+                ..._productMap(
+                  name: name,
+                  category: category,
+                  barcode: barcode,
+                  photoFile: photoFile,
+                  photoSignature: photoSignature,
+                  supplierId: supplierId,
+                ),
+                'created_at': DateTime.now().toIso8601String(),
+              });
+            } else {
+              await txn.rawUpdate(
+                'UPDATE products SET supplier_id = ? WHERE id = ? AND supplier_id IS NULL',
+                [supplierId, pid],
+              );
+              if (photoFile != null) {
+                await txn.update(
+                  'products',
+                  {
+                    'photo_path': photoFile,
+                    'photo_signature': (photoSignature == null || photoSignature.isEmpty)
+                        ? null
+                        : encodeSignature(photoSignature),
+                  },
+                  where: 'id = ? AND photo_path IS NULL',
+                  whereArgs: [pid],
+                );
+              }
+            }
+
+            final purchaseId = await txn.insert(
+              'purchases',
+              _purchaseMap(
+                productId: pid,
+                supplierId: supplierId,
+                unitPrice: unitPrice,
+                quantity: quantity,
+                purchasedAt: purchasedAt,
+                notes: notes,
+              ),
+            );
+            return QuickPurchaseResult(productId: pid, purchaseId: purchaseId);
+          }));
 
   Future<void> updatePurchase(
     int id, {

@@ -90,7 +90,10 @@ class _SuppliersPageState extends State<SuppliersPage> with DbAutoRefresh<Suppli
                                 subtitle: Text(
                                   [
                                     if (details.isNotEmpty) details,
-                                    '${s.purchaseCount} ${s.purchaseCount == 1 ? 'compra' : 'compras'}',
+                                    [
+                                      '${s.productCount} ${s.productCount == 1 ? 'produto' : 'produtos'}',
+                                      '${s.purchaseCount} ${s.purchaseCount == 1 ? 'compra' : 'compras'}',
+                                    ].join(' • '),
                                   ].join('\n'),
                                 ),
                                 isThreeLine: details.isNotEmpty,

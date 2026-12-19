@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'core/theme.dart';
 import 'data/database.dart';
+import 'logic/photo_capture.dart';
+import 'ui/common.dart';
 import 'ui/dashboard_page.dart';
+import 'ui/find_product_page.dart';
 import 'ui/product_form_page.dart';
 import 'ui/products_page.dart';
-import 'ui/purchase_form_page.dart';
 import 'ui/purchases_page.dart';
+import 'ui/quick_purchase.dart';
 import 'ui/suppliers_page.dart';
 
 Future<void> main() async {
@@ -16,20 +21,22 @@ Future<void> main() async {
   try {
     await initializeDateFormatting('pt_BR');
     await AppDb.instance.init();
+    // Fotos antigas ganham a assinatura nova (recorte do produto) sem travar a abertura.
+    unawaited(AppDb.instance.reindexSignatures());
   } catch (e) {
     runApp(StartupErrorApp(error: e));
     return;
   }
-  runApp(const PrecoCertoApp());
+  runApp(const MeLembraAiApp());
 }
 
-class PrecoCertoApp extends StatelessWidget {
-  const PrecoCertoApp({super.key});
+class MeLembraAiApp extends StatelessWidget {
+  const MeLembraAiApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'PreçoCerto',
+      title: 'Me Lembra Aí',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: const Locale('pt', 'BR'),
@@ -78,6 +85,51 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
+  }
+
+  /// No Android, o sistema pode destruir o app enquanto a câmera está aberta. Ao reabrir,
+  /// a foto tirada fica guardada pelo image_picker: aqui ela é recuperada e a tela de
+  /// origem (busca por foto ou cadastro de produto) é reaberta com ela.
+  Future<void> _recoverLostPhoto() async {
+    final lost = await PhotoCapture.recoverLost();
+    if (lost == null || !mounted) return;
+
+    final error = lost.error;
+    if (error != null) {
+      showSnack(context, error);
+      return;
+    }
+    final path = lost.path;
+    if (path == null) return;
+
+    if (lost.flow == PhotoFlow.quick) {
+      await openQuickPurchase(context, photoPath: path);
+      return;
+    }
+
+    if (lost.flow == PhotoFlow.form) {
+      final id = lost.productId;
+      final product = id == null ? null : await AppDb.instance.productById(id);
+      if (!mounted) return;
+      showSnack(context, 'Foto recuperada. Confira os dados do produto e salve.');
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ProductFormPage(product: product, initialPhotoPath: path),
+        ),
+      );
+    } else {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => FindProductPage(initialPhotoPath: path)),
+      );
+    }
+  }
+
   // IndexedStack mantém as quatro abas vivas; cada uma recarrega sozinha quando o banco muda.
   static const List<Widget> _pages = [
     DashboardPage(),
@@ -86,30 +138,16 @@ class _HomeShellState extends State<HomeShell> {
     PurchasesPage(),
   ];
 
+  /// Um único botão para lançar compras: o usuário escolhe foto ou código de barras e o app
+  /// identifica o produto e abre a folha de lançamento, sem trocar de tela. Só a aba de
+  /// fornecedores, que tem o próprio cadastro, fica sem ele.
   Widget? _fab() {
-    switch (_index) {
-      case 0:
-      case 3:
-        return FloatingActionButton.extended(
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const PurchaseFormPage()),
-          ),
-          icon: const Icon(Icons.add_shopping_cart),
-          label: const Text('Registrar compra'),
-        );
-      case 1:
-        return FloatingActionButton.extended(
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const ProductFormPage()),
-          ),
-          icon: const Icon(Icons.add),
-          label: const Text('Novo produto'),
-        );
-      default:
-        return null;
-    }
+    if (_index == 2) return null;
+    return FloatingActionButton.extended(
+      onPressed: () => startQuickAdd(context),
+      icon: const Icon(Icons.add),
+      label: const Text('Adicionar compra'),
+    );
   }
 
   @override
