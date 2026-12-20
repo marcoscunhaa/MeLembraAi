@@ -48,7 +48,7 @@ Map<int, PurchaseDelta> deltasById(Iterable<Purchase> all) {
       final prev = i > 0 ? list[i - 1] : null;
       out[cur.id] = PurchaseDelta(
         purchase: cur,
-        pctVsPrevious: prev == null ? null : pctChange(prev.unitPrice, cur.unitPrice),
+        pctVsPrevious: prev == null ? null : pctChange(prev.netUnitPrice, cur.netUnitPrice),
         supplierChanged: prev != null && prev.supplierId != cur.supplierId,
         previousSupplierName: prev?.supplierName,
       );
@@ -71,13 +71,13 @@ class SupplierPrice {
   const SupplierPrice(this.supplierId, this.name, this.avgPrice, this.count);
 }
 
-/// Preço médio por fornecedor, do mais barato para o mais caro.
+/// Custo real médio (já com desconto) por fornecedor, do mais barato para o mais caro.
 List<SupplierPrice> supplierPrices(List<Purchase> history) {
   final sums = <int, double>{};
   final counts = <int, int>{};
   final names = <int, String>{};
   for (final p in history) {
-    sums[p.supplierId] = (sums[p.supplierId] ?? 0.0) + p.unitPrice;
+    sums[p.supplierId] = (sums[p.supplierId] ?? 0.0) + p.netUnitPrice;
     counts[p.supplierId] = (counts[p.supplierId] ?? 0) + 1;
     names[p.supplierId] = p.supplierName ?? 'Fornecedor ${p.supplierId}';
   }
@@ -132,9 +132,9 @@ ProductSummary summarize(List<Purchase> historyDesc, {DateTime? now}) {
   var priciest = historyDesc.first;
   var sum = 0.0;
   for (final p in historyDesc) {
-    if (p.unitPrice < cheapest.unitPrice) cheapest = p;
-    if (p.unitPrice > priciest.unitPrice) priciest = p;
-    sum += p.unitPrice;
+    if (p.netUnitPrice < cheapest.netUnitPrice) cheapest = p;
+    if (p.netUnitPrice > priciest.netUnitPrice) priciest = p;
+    sum += p.netUnitPrice;
   }
 
   final suppliers = supplierPrices(historyDesc);
@@ -150,8 +150,8 @@ ProductSummary summarize(List<Purchase> historyDesc, {DateTime? now}) {
     priciest: priciest,
     average: sum / historyDesc.length,
     supplierCount: suppliers.length,
-    pctVsPrevious: previous == null ? null : pctChange(previous.unitPrice, last.unitPrice),
-    pctVsFirst: historyDesc.length > 1 ? pctChange(first.unitPrice, last.unitPrice) : null,
+    pctVsPrevious: previous == null ? null : pctChange(previous.netUnitPrice, last.netUnitPrice),
+    pctVsFirst: historyDesc.length > 1 ? pctChange(first.netUnitPrice, last.netUnitPrice) : null,
     supplierChanged: previous != null && previous.supplierId != last.supplierId,
     daysSinceLast: days < 0 ? 0 : days,
     bestSupplier: suppliers.length > 1 ? suppliers.first : null,
@@ -191,14 +191,14 @@ List<PriceAlert> latestChanges(Iterable<Purchase> all, {int limit = 5}) {
     if (list.length < 2) continue;
     final last = list[list.length - 1];
     final prev = list[list.length - 2];
-    final pct = pctChange(prev.unitPrice, last.unitPrice);
+    final pct = pctChange(prev.netUnitPrice, last.netUnitPrice);
     if (pct.abs() < 0.05 && prev.supplierId == last.supplierId) continue;
     alerts.add(PriceAlert(
       productId: last.productId,
       productName: last.productName ?? 'Produto ${last.productId}',
       supplierName: last.supplierName,
-      previousPrice: prev.unitPrice,
-      lastPrice: last.unitPrice,
+      previousPrice: prev.netUnitPrice,
+      lastPrice: last.netUnitPrice,
       pct: pct,
       date: last.purchasedAt,
       supplierChanged: prev.supplierId != last.supplierId,
@@ -214,10 +214,10 @@ List<PriceAlert> latestChanges(Iterable<Purchase> all, {int limit = 5}) {
 Iterable<MapEntry<Purchase, double>> _normalized(Iterable<Purchase> all) sync* {
   for (final list in groupByProduct(all).values) {
     if (list.length < 2) continue;
-    final avg = list.fold<double>(0, (s, p) => s + p.unitPrice) / list.length;
+    final avg = list.fold<double>(0, (s, p) => s + p.netUnitPrice) / list.length;
     if (avg <= 0) continue;
     for (final p in list) {
-      yield MapEntry(p, p.unitPrice / avg);
+      yield MapEntry(p, p.netUnitPrice / avg);
     }
   }
 }
@@ -305,6 +305,41 @@ class MonthSpend {
   final int month;
   final double total;
   const MonthSpend(this.year, this.month, this.total);
+}
+
+/// Última compra de um produto comparada com a anterior (custo real, já com desconto).
+class PriceChange {
+  final Purchase previous;
+  final Purchase current;
+
+  /// Variação do custo unitário real em %: positivo = ficou mais caro.
+  final double pct;
+  const PriceChange({required this.previous, required this.current, required this.pct});
+}
+
+/// Variação de custo causada pela compra [purchaseId]. Só existe quando ela é a mais
+/// recente do produto (lançar uma compra antiga não deve gerar alerta) e há uma anterior.
+/// [historyDesc]: compras do produto, mais recente primeiro.
+PriceChange? detectPriceChange(List<Purchase> historyDesc, int purchaseId) {
+  if (historyDesc.length < 2 || historyDesc.first.id != purchaseId) return null;
+  final current = historyDesc[0];
+  final previous = historyDesc[1];
+  return PriceChange(
+    previous: previous,
+    current: current,
+    pct: pctChange(previous.netUnitPrice, current.netUnitPrice),
+  );
+}
+
+/// Quanto os descontos economizaram nos últimos [months] meses (mesma janela de [spendByMonth]).
+double totalSavings(Iterable<Purchase> all, {DateTime? now, int months = 12}) {
+  final today = now ?? DateTime.now();
+  final start = DateTime(today.year, today.month - (months - 1), 1);
+  var sum = 0.0;
+  for (final p in all) {
+    if (!p.purchasedAt.isBefore(start)) sum += p.savings;
+  }
+  return sum;
 }
 
 /// Gasto total (preço x quantidade) nos últimos [months] meses, incluindo meses sem compra.

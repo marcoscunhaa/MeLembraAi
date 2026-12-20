@@ -7,9 +7,11 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'core/theme.dart';
 import 'data/database.dart';
 import 'logic/photo_capture.dart';
+import 'logic/notifier.dart';
 import 'ui/common.dart';
 import 'ui/dashboard_page.dart';
 import 'ui/find_product_page.dart';
+import 'ui/product_detail_page.dart';
 import 'ui/product_form_page.dart';
 import 'ui/products_page.dart';
 import 'ui/purchases_page.dart';
@@ -21,6 +23,7 @@ Future<void> main() async {
   try {
     await initializeDateFormatting('pt_BR');
     await AppDb.instance.init();
+    await PriceNotifier.instance.init();
     // Fotos antigas ganham a assinatura nova (recorte do produto) sem travar a abertura.
     unawaited(AppDb.instance.reindexSignatures());
   } catch (e) {
@@ -30,6 +33,8 @@ Future<void> main() async {
   runApp(const MeLembraAiApp());
 }
 
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
 class MeLembraAiApp extends StatelessWidget {
   const MeLembraAiApp({super.key});
 
@@ -37,6 +42,7 @@ class MeLembraAiApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Me Lembra Aí',
+      navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: const Locale('pt', 'BR'),
@@ -88,7 +94,45 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostPhoto());
+    PriceNotifier.instance.onOpenProduct = _openProductFromNotification;
+    AppDb.instance.addListener(_maybeAskNotifications);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _recoverLostPhoto();
+      final id = await PriceNotifier.instance.launchProductId();
+      if (id != null) await _openProductFromNotification(id);
+      await _maybeAskNotifications();
+    });
+  }
+
+  @override
+  void dispose() {
+    AppDb.instance.removeListener(_maybeAskNotifications);
+    PriceNotifier.instance.onOpenProduct = null;
+    super.dispose();
+  }
+
+  Future<void> _openProductFromNotification(int id) async {
+    final product = await AppDb.instance.productById(id);
+    final nav = navigatorKey.currentState;
+    if (product == null || nav == null) return;
+    await nav.push(MaterialPageRoute(builder: (_) => ProductDetailPage(productId: id)));
+  }
+
+  bool _asking = false;
+
+  /// Pede a permissão de avisos uma única vez, quando já existe pelo menos uma compra
+  /// (é quando o aviso passa a fazer sentido para o usuário).
+  Future<void> _maybeAskNotifications() async {
+    final db = AppDb.instance;
+    if (_asking || db.settings.notificationsAsked) return;
+    _asking = true;
+    try {
+      if (await db.count('purchases') == 0) return;
+      await db.saveSettings(db.settings.copyWith(notificationsAsked: true));
+      await PriceNotifier.instance.requestPermission();
+    } finally {
+      _asking = false;
+    }
   }
 
   /// No Android, o sistema pode destruir o app enquanto a câmera está aberta. Ao reabrir,
@@ -145,7 +189,7 @@ class _HomeShellState extends State<HomeShell> {
     if (_index == 2) return null;
     return FloatingActionButton.extended(
       onPressed: () => startQuickAdd(context),
-      icon: const Icon(Icons.add),
+      icon: const Icon(Icons.add_rounded),
       label: const Text('Adicionar compra'),
     );
   }
@@ -153,16 +197,32 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(child: IndexedStack(index: _index, children: _pages)),
+      body: SafeArea(bottom: false, child: IndexedStack(index: _index, children: _pages)),
       floatingActionButton: _fab(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.space_dashboard_outlined), label: 'Painel'),
-          NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Produtos'),
-          NavigationDestination(icon: Icon(Icons.storefront_outlined), label: 'Fornecedores'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Compras'),
+          NavigationDestination(
+            icon: Icon(Icons.space_dashboard_outlined),
+            selectedIcon: Icon(Icons.space_dashboard_rounded),
+            label: 'Painel',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.inventory_2_outlined),
+            selectedIcon: Icon(Icons.inventory_2_rounded),
+            label: 'Produtos',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.storefront_outlined),
+            selectedIcon: Icon(Icons.storefront_rounded),
+            label: 'Fornecedores',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            selectedIcon: Icon(Icons.receipt_long_rounded),
+            label: 'Compras',
+          ),
         ],
       ),
     );

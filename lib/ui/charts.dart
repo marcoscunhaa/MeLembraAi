@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 
-const TextStyle _axisStyle = TextStyle(fontSize: 10.5, color: Color(0xFF78909C));
+const TextStyle _axisStyle = TextStyle(fontSize: 10.5, color: subtle);
 
 /// Linha de preços ao longo do tempo. Precisa de pelo menos 2 pontos.
 class PriceLineChart extends StatelessWidget {
@@ -29,7 +29,7 @@ class PriceLineChart extends StatelessWidget {
         child: Center(
           child: Text(
             'O gráfico aparece a partir da segunda compra.',
-            style: TextStyle(color: Colors.blueGrey.shade500),
+            style: TextStyle(color: muted),
           ),
         ),
       );
@@ -164,7 +164,7 @@ class LabeledBars extends StatelessWidget {
                   BarChartRodData(
                     toY: values[i] ?? 0,
                     width: 12,
-                    color: values[i] == null ? Colors.blueGrey.shade100 : colorFor(values[i]!),
+                    color: values[i] == null ? muted : colorFor(values[i]!),
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ],

@@ -74,8 +74,13 @@ List<Product> suggestProducts(Iterable<Product> products, String typed, {int lim
 class QuickDefaults {
   final String? supplierName;
   final String? supplierContact;
+
+  /// Preço de tabela da última compra (o desconto é recalculado pelas regras do fornecedor).
   final double? price;
-  const QuickDefaults({this.supplierName, this.supplierContact, this.price});
+
+  /// Forma de pagamento da última compra.
+  final String? paymentMethod;
+  const QuickDefaults({this.supplierName, this.supplierContact, this.price, this.paymentMethod});
 }
 
 /// Fornecedor e preço sugeridos para um produto já cadastrado: os da última compra
@@ -97,6 +102,7 @@ QuickDefaults quickDefaults(Product product, List<Purchase> history, List<Suppli
       supplierName: supplier?.name ?? last.supplierName,
       supplierContact: supplier?.contact,
       price: last.unitPrice,
+      paymentMethod: last.paymentMethod,
     );
   }
   final registered = byId(product.supplierId);
