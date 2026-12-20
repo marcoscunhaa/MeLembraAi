@@ -1,10 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../core/format.dart';
 import '../core/theme.dart';
 import '../data/database.dart';
 import '../data/models.dart';
@@ -43,7 +41,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
   final _description = TextEditingController();
   final _supplierName = TextEditingController();
   final _supplierContact = TextEditingController();
-  final _salePrice = TextEditingController();
   final _nameFocus = FocusNode();
   final _supplierFocus = FocusNode();
 
@@ -68,9 +65,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
       _supplierName.text = p.supplierName ?? '';
       _supplierContact.text = p.supplierContact ?? '';
       _existingFile = p.photoFile;
-      if (p.salePrice != null) {
-        _salePrice.text = p.salePrice!.toStringAsFixed(2).replaceAll('.', ',');
-      }
     }
     if (widget.initialBarcode != null) _barcode.text = widget.initialBarcode!;
     _pickedPath = widget.initialPhotoPath;
@@ -95,7 +89,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
     _description.dispose();
     _supplierName.dispose();
     _supplierContact.dispose();
-    _salePrice.dispose();
     _nameFocus.dispose();
     _supplierFocus.dispose();
     super.dispose();
@@ -166,13 +159,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
       return;
     }
 
-    final saleText = _salePrice.text.trim();
-    final sale = saleText.isEmpty ? null : parseDecimal(saleText);
-    if (saleText.isNotEmpty && (sale == null || sale <= 0)) {
-      showSnack(context, 'Preço de venda inválido.');
-      return;
-    }
-
     setState(() => _saving = true);
     // Foto copiada nesta tentativa: se o banco falhar, ela é apagada para não ficar órfã.
     String? newPhoto;
@@ -200,7 +186,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
           photoSignature: signature,
           supplierName: supplierName,
           supplierContact: _supplierContact.text,
-          salePrice: sale,
         );
       } else {
         id = existing.id;
@@ -214,7 +199,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
           photoSignature: signature,
           supplierName: supplierName,
           supplierContact: _supplierContact.text,
-          salePrice: sale,
         );
       }
       if (!mounted) return;
@@ -649,24 +633,6 @@ class _ProductFormPageState extends State<ProductFormPage> {
           const SizedBox(height: 14),
           _Reveal(
             index: 3,
-            child: _FormSection(
-              icon: Icons.sell_outlined,
-              title: 'Venda',
-              caption: 'Para calcular sua margem de lucro',
-              children: [
-                TextField(
-                  controller: _salePrice,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                  decoration: _decoration('Preço de venda', icon: Icons.attach_money_rounded)
-                      .copyWith(prefixText: 'R\$ '),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          _Reveal(
-            index: 4,
             child: _FormSection(
               icon: Icons.notes_outlined,
               title: 'Observações',

@@ -135,9 +135,6 @@ class Product {
   /// Custo real da última compra (já com o desconto aplicado).
   final double? lastPrice;
 
-  /// Preço pelo qual o lojista vende o produto (base da margem).
-  final double? salePrice;
-
   /// Fornecedor cadastrado junto com o produto (pode ser null em produtos antigos).
   final int? supplierId;
   final String? supplierName;
@@ -153,7 +150,6 @@ class Product {
     this.photoSignature,
     this.purchaseCount = 0,
     this.lastPrice,
-    this.salePrice,
     this.supplierId,
     this.supplierName,
     this.supplierContact,
@@ -169,7 +165,6 @@ class Product {
         photoSignature: decodeSignature(m['photo_signature']),
         purchaseCount: (m['purchase_count'] as num?)?.toInt() ?? 0,
         lastPrice: (m['last_price'] as num?)?.toDouble(),
-        salePrice: (m['sale_price'] as num?)?.toDouble(),
         supplierId: (m['supplier_id'] as num?)?.toInt(),
         supplierName: _clean(m['supplier_name']),
         supplierContact: _clean(m['supplier_contact']),

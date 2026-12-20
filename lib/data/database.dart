@@ -8,7 +8,6 @@ import 'package:sqflite/sqflite.dart';
 
 import '../logic/analytics.dart';
 import '../logic/image_signature.dart';
-import '../logic/margin.dart';
 import '../logic/notifier.dart';
 import '../logic/supplier_match.dart';
 import 'models.dart';
@@ -20,7 +19,7 @@ const int kSchemaVersion = 4;
 /// e para o cabeçalho do data.sql.
 const List<String> kSchemaStatements = [
   'CREATE TABLE IF NOT EXISTS suppliers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, contact TEXT, phone TEXT, email TEXT, notes TEXT, created_at TEXT NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, barcode TEXT UNIQUE, description TEXT, photo_path TEXT, photo_signature TEXT, supplier_id INTEGER REFERENCES suppliers(id), sale_price REAL, created_at TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, barcode TEXT UNIQUE, description TEXT, photo_path TEXT, photo_signature TEXT, supplier_id INTEGER REFERENCES suppliers(id), created_at TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS supplier_discounts (id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id INTEGER NOT NULL, kind TEXT NOT NULL, payment_method TEXT, min_quantity REAL, percent REAL NOT NULL, FOREIGN KEY(supplier_id) REFERENCES suppliers(id))',
   'CREATE TABLE IF NOT EXISTS purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, unit_price REAL NOT NULL, quantity REAL NOT NULL, purchased_at TEXT NOT NULL, notes TEXT, discount_pct REAL NOT NULL DEFAULT 0, payment_method TEXT, FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(supplier_id) REFERENCES suppliers(id))',
   'CREATE TABLE IF NOT EXISTS app_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL)',
@@ -59,7 +58,7 @@ class AppDb extends ChangeNotifier {
   String? lastBackupError;
   Future<void> _backupQueue = Future<void>.value();
 
-  /// Preferências do usuário (avisos, margem desejada).
+  /// Preferências do usuário (avisos de preço).
   AppSettings settings = const AppSettings();
 
   Database get db {
@@ -95,7 +94,6 @@ class AppDb extends ChangeNotifier {
           await _backfillProductSuppliers(d);
         }
         if (oldVersion < 4) {
-          await d.execute('ALTER TABLE products ADD COLUMN sale_price REAL');
           await d.execute(
               'ALTER TABLE purchases ADD COLUMN discount_pct REAL NOT NULL DEFAULT 0');
           await d.execute('ALTER TABLE purchases ADD COLUMN payment_method TEXT');
@@ -583,7 +581,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? photoFile,
     List<double>? photoSignature,
     int? supplierId,
-    double? salePrice,
   }) =>
       {
         'name': name.trim(),
@@ -594,7 +591,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
         'photo_signature':
             (photoSignature == null || photoSignature.isEmpty) ? null : encodeSignature(photoSignature),
         'supplier_id': supplierId,
-        'sale_price': (salePrice == null || salePrice <= 0) ? null : salePrice,
       };
 
   /// Cadastra o produto e, na mesma transação, o fornecedor informado:
@@ -608,7 +604,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     List<double>? photoSignature,
     String? supplierName,
     String? supplierContact,
-    double? salePrice,
   }) =>
       _write(() => db.transaction((txn) async {
             final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
@@ -621,14 +616,13 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
                 photoFile: photoFile,
                 photoSignature: photoSignature,
                 supplierId: supplierId,
-                salePrice: salePrice,
               ),
               'created_at': DateTime.now().toIso8601String(),
             });
           }));
 
   /// Atualiza o produto e o vínculo com o fornecedor. Nome do fornecedor em branco
-  /// remove o vínculo (o fornecedor em si continua cadastrado). [salePrice] null = sem preço de venda.
+  /// remove o vínculo (o fornecedor em si continua cadastrado).
   Future<void> updateProduct(
     int id, {
     required String name,
@@ -639,7 +633,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     List<double>? photoSignature,
     String? supplierName,
     String? supplierContact,
-    double? salePrice,
   }) =>
       _write(() async {
         final old = await db.query('products', columns: ['photo_path'], where: 'id = ?', whereArgs: [id]);
@@ -655,7 +648,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
               photoFile: photoFile,
               photoSignature: photoSignature,
               supplierId: supplierId,
-              salePrice: salePrice,
             ),
             where: 'id = ?',
             whereArgs: [id],
@@ -666,14 +658,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
           await _deletePhoto(oldPhoto);
         }
       });
-
-  /// Só o preço de venda (edição rápida na tela do produto). Null remove o preço.
-  Future<void> setSalePrice(int productId, double? salePrice) => _write(() => db.update(
-        'products',
-        {'sale_price': (salePrice == null || salePrice <= 0) ? null : salePrice},
-        where: 'id = ?',
-        whereArgs: [productId],
-      ));
 
   Future<void> deleteProduct(int id) => _write(() async {
         final used = Sqflite.firstIntValue(await db
@@ -747,7 +731,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
   /// em [productId] ou novo a partir de [productName]), fornecedor (reaproveitado pelo nome ou
   /// novo) e a compra, tudo na mesma transação. Se algo falhar, nada fica gravado.
   ///
-  /// Em produto já cadastrado, completa o que faltava (fornecedor, foto e preço de venda) sem
+  /// Em produto já cadastrado, completa o que faltava (fornecedor e foto) sem
   /// sobrescrever. [photoFile] deve ser um arquivo já copiado para a pasta do app (savePhotoCopy).
   Future<QuickPurchaseResult> addQuickPurchase({
     int? productId,
@@ -764,7 +748,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? notes,
     double discountPct = 0,
     String? paymentMethod,
-    double? salePrice,
   }) async {
     final result = await _write(() => db.transaction((txn) async {
           final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
@@ -782,7 +765,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
                 photoFile: photoFile,
                 photoSignature: photoSignature,
                 supplierId: supplierId,
-                salePrice: salePrice,
               ),
               'created_at': DateTime.now().toIso8601String(),
             });
@@ -791,14 +773,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
               'UPDATE products SET supplier_id = ? WHERE id = ? AND supplier_id IS NULL',
               [supplierId, pid],
             );
-            if (salePrice != null && salePrice > 0) {
-              await txn.update(
-                'products',
-                {'sale_price': salePrice},
-                where: 'id = ?',
-                whereArgs: [pid],
-              );
-            }
             if (photoFile != null) {
               await txn.update(
                 'products',
@@ -894,11 +868,6 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
         oldCost: change.previous.netUnitPrice,
         newCost: change.current.netUnitPrice,
         pct: change.pct,
-        impact: marginImpact(
-          salePrice: product.salePrice,
-          oldCost: change.previous.netUnitPrice,
-          newCost: change.current.netUnitPrice,
-        ),
         supplierChanged: change.previous.supplierId != change.current.supplierId,
       );
     } catch (_) {

@@ -370,7 +370,6 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
     final editing = widget.purchase != null;
     final price = parseDecimal(_price.text);
     final quantity = parseDecimal(_quantity.text);
-    final target = AppDb.instance.settings.targetMarginPct;
 
     // Quanto cada forma de pagamento desconta neste fornecedor (destaque nos chips).
     final paymentDiscounts = <String, double>{
@@ -504,8 +503,6 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
                   discountPct: _effectiveDiscount,
                   paymentMethod: _payment,
                   rules: _rules,
-                  salePrice: _product?.salePrice,
-                  targetMargin: target,
                   origin: _discountTouched ? null : (auto == null ? null : discountOrigin(auto)),
                 ),
                 const SizedBox(height: 14),

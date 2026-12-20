@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/format.dart';
 import '../core/theme.dart';
@@ -7,12 +6,10 @@ import '../data/database.dart';
 import '../data/models.dart';
 import '../logic/analytics.dart';
 import '../logic/discounts.dart';
-import '../logic/margin.dart';
 import 'charts.dart';
 import 'common.dart';
 import 'product_form_page.dart';
 import 'purchase_form_page.dart';
-import 'form_style.dart';
 
 /// Tudo sobre um produto: preço atual, variação, fornecedores e histórico completo.
 class ProductDetailPage extends StatefulWidget {
@@ -84,73 +81,6 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
     );
   }
 
-  Future<void> _editSalePrice(Product product, double? cost) async {
-    final target = AppDb.instance.settings.targetMarginPct;
-    final controller = TextEditingController(
-      text: product.salePrice == null ? '' : product.salePrice!.toStringAsFixed(2).replaceAll('.', ','),
-    );
-    final suggestion = cost == null ? null : suggestedPrice(cost, target);
-    final result = await showModalBottomSheet<_SaleResult>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Preço de venda',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
-            const SizedBox(height: 4),
-            Text(
-              suggestion == null
-                  ? 'Quanto você cobra de quem compra de você.'
-                  : 'Para ${formatPlainPercent(target)} de margem sobre o custo de ${money.format(cost)}, '
-                      'venda a ${money.format(suggestion)}.',
-              style: const TextStyle(color: muted, height: 1.4),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-              decoration: fieldDecoration('Preço de venda', icon: Icons.sell_outlined, prefixText: 'R\$ '),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                if (product.salePrice != null)
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, const _SaleResult(null)),
-                    child: const Text('Remover', style: TextStyle(color: upColor)),
-                  ),
-                if (suggestion != null)
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, _SaleResult(double.parse(suggestion.toStringAsFixed(2)))),
-                    child: const Text('Usar sugerido'),
-                  ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: () {
-                    final v = parseDecimal(controller.text);
-                    if (v == null || v <= 0) return;
-                    Navigator.pop(ctx, _SaleResult(v));
-                  },
-                  child: const Text('Salvar'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-    controller.dispose();
-    if (result == null) return;
-    await AppDb.instance.setSalePrice(product.id, result.price);
-  }
-
   @override
   Widget build(BuildContext context) {
     final product = _product;
@@ -163,7 +93,6 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
 
     final summary = summarize(_history);
     final deltas = purchaseDeltas(_history);
-    final cost = summary.last?.netUnitPrice;
 
     return Scaffold(
       appBar: AppBar(
@@ -183,8 +112,6 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
         children: [
           _header(product),
           const SizedBox(height: 12),
-          _marginCard(product, cost),
-          const SizedBox(height: 12),
           if (_history.isEmpty)
             const AppCard(
               child: EmptyState(
@@ -194,7 +121,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
               ),
             )
           else ...[
-            _alerts(summary, product),
+            _alerts(summary),
             _stats(summary),
             const SectionTitle('Evolução do custo real', subtitle: 'Preço unitário já com desconto'),
             AppCard(
@@ -273,96 +200,17 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
     );
   }
 
-  /// Custo real x preço de venda x margem, com o preço sugerido para a meta.
-  Widget _marginCard(Product product, double? cost) {
-    final target = AppDb.instance.settings.targetMarginPct;
-    final sale = product.salePrice;
-    final margin = marginPct(sale, cost);
-    final profit = profitPerUnit(sale, cost);
-    final suggestion = cost == null ? null : suggestedPrice(cost, target);
-    final color = margin == null ? muted : marginColor(margin, target);
-
-    return AppCard(
-      onTap: () => _editSalePrice(product, cost),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text('Venda e margem',
-                    style: TextStyle(fontWeight: FontWeight.w800, color: navy, fontSize: 16)),
-              ),
-              if (margin != null) MarginPill(margin: margin, target: target),
-              const SizedBox(width: 4),
-              const Icon(Icons.edit_outlined, size: 18, color: subtle),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(child: _figure('Custo real', cost == null ? '—' : money.format(cost))),
-              Expanded(child: _figure('Você vende por', sale == null ? 'Definir' : money.format(sale))),
-              Expanded(
-                child: _figure(
-                  'Lucro / un.',
-                  profit == null ? '—' : money.format(profit),
-                  color: profit == null ? null : color,
-                ),
-              ),
-            ],
-          ),
-          if (sale == null && suggestion != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Para ${formatPlainPercent(target)} de margem, venda a ${money.format(suggestion)}. Toque para definir.',
-              style: const TextStyle(color: muted, height: 1.4),
-            ),
-          ] else if (margin != null && suggestion != null && margin < target) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Para chegar a ${formatPlainPercent(target)} de margem, venda a ${money.format(suggestion)}.',
-              style: TextStyle(color: color, fontWeight: FontWeight.w700, height: 1.4),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _figure(String label, String value, {Color? color}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: muted, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(value, style: numberStyle(18, color: color ?? navy)),
-        ),
-      ],
-    );
-  }
-
-  /// Faixas de aviso: custo subiu/caiu, impacto na margem e mudança de fornecedor.
-  Widget _alerts(ProductSummary s, Product product) {
+  /// Faixas de aviso: custo subiu/caiu, e mudança de fornecedor.
+  Widget _alerts(ProductSummary s) {
     final banners = <Widget>[];
     final pct = s.pctVsPrevious;
     if (pct != null && pct.abs() >= 0.05) {
       final up = pct > 0;
-      final impact = marginImpact(
-        salePrice: product.salePrice,
-        oldCost: s.previous!.netUnitPrice,
-        newCost: s.last!.netUnitPrice,
-      );
       banners.add(_banner(
         icon: up ? Icons.trending_up_rounded : Icons.trending_down_rounded,
         color: up ? upColor : downColor,
         text: '${up ? 'Está mais caro' : 'Está mais barato'}: ${formatPercent(pct)} em relação à compra anterior '
-            '(${money.format(s.previous!.netUnitPrice)} → ${money.format(s.last!.netUnitPrice)}).'
-            '${impact == null ? '' : ' Margem: ${formatPlainPercent(impact.marginBefore)} → ${formatPlainPercent(impact.marginAfter)}.'}'
-            '${up && impact?.priceToKeepMargin != null ? ' Para manter, venda a ${money.format(impact!.priceToKeepMargin)}.' : ''}',
+            '(${money.format(s.previous!.netUnitPrice)} → ${money.format(s.last!.netUnitPrice)}).',
       ));
     } else if (pct != null) {
       banners.add(_banner(
@@ -417,12 +265,31 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
     final last = s.last!;
     final cheapest = s.cheapest!;
     final priciest = s.priciest!;
+    final invested = _history.fold<double>(0, (a, p) => a + p.total);
+    final units = _history.fold<double>(0, (a, p) => a + p.quantity);
+    final discount = _history.fold<double>(0, (a, p) => a + p.savings);
     return StatGrid(
       children: [
         StatCard(
-          label: 'Último custo',
+          icon: Icons.sell_outlined,
+          label: 'Valor unitário',
           value: money.format(last.netUnitPrice),
-          caption: '${last.supplierName} · ${dateFmt.format(last.purchasedAt)}',
+          caption: last.discountPct > 0
+              ? 'Já com ${formatPlainPercent(last.discountPct)} de desconto · ${last.supplierName}'
+              : '${last.supplierName} · ${dateFmt.format(last.purchasedAt)}',
+        ),
+        StatCard(
+          icon: Icons.account_balance_wallet_outlined,
+          label: 'Valor investido',
+          value: money.format(invested),
+          caption: '${formatQuantity(units)} un. compradas no total',
+        ),
+        StatCard(
+          icon: Icons.local_offer_outlined,
+          label: 'Desconto obtido',
+          value: money.format(discount),
+          valueColor: discount > 0 ? downColor : null,
+          caption: discount > 0 ? 'Economia somando todas as compras' : 'Nenhum desconto lançado',
         ),
         StatCard(
           label: 'Custo médio',
@@ -588,7 +455,3 @@ class _ProductDetailPageState extends State<ProductDetailPage> with DbAutoRefres
   }
 }
 
-class _SaleResult {
-  final double? price;
-  const _SaleResult(this.price);
-}

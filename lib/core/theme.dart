@@ -26,13 +26,13 @@ const Color muted = Color(0xFF66718C);
 /// Texto terciário e ícones discretos.
 const Color subtle = Color(0xFF9AA3B8);
 
-/// Preço subiu (ruim para quem compra) ou margem ruim.
+/// Preço subiu (ruim para quem compra).
 const Color upColor = Color(0xFFD6453D);
 
-/// Preço caiu (bom para quem compra) ou margem boa.
+/// Preço caiu (bom para quem compra).
 const Color downColor = Color(0xFF14935F);
 
-/// Atenção (margem abaixo da meta).
+/// Atenção.
 const Color warnColor = Color(0xFFD98A0B);
 
 /// Números alinhados em coluna (preços, percentuais).
