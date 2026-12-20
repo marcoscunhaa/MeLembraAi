@@ -11,6 +11,8 @@ InputDecoration fieldDecoration(
   String? error,
   Widget? suffix,
   String? prefixText,
+  String? suffixText,
+  String? helper,
 }) {
   OutlineInputBorder border(Color color, [double width = 1]) => OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
@@ -20,7 +22,10 @@ InputDecoration fieldDecoration(
     labelText: label,
     hintText: hint,
     errorText: error,
+    helperText: helper,
+    helperMaxLines: 2,
     prefixText: prefixText,
+    suffixText: suffixText,
     filled: true,
     fillColor: bg,
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
@@ -29,12 +34,13 @@ InputDecoration fieldDecoration(
     focusedBorder: border(blue, 1.6),
     errorBorder: border(upColor, 1.2),
     focusedErrorBorder: border(upColor, 1.6),
-    labelStyle: TextStyle(color: Colors.blueGrey.shade500),
+    labelStyle: const TextStyle(color: muted),
     floatingLabelStyle: const TextStyle(color: blue, fontWeight: FontWeight.w700),
-    hintStyle: TextStyle(color: Colors.blueGrey.shade300),
+    hintStyle: const TextStyle(color: subtle),
+    helperStyle: const TextStyle(color: muted, fontSize: 12),
     prefixIcon: icon == null ? null : Icon(icon, size: 21),
     prefixIconColor: WidgetStateColor.resolveWith(
-      (states) => states.contains(WidgetState.focused) ? blue : Colors.blueGrey.shade300,
+      (states) => states.contains(WidgetState.focused) ? blue : subtle,
     ),
     suffixIcon: suffix,
   );

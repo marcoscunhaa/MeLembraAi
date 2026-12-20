@@ -22,6 +22,61 @@ String? _clean(Object? v) {
   return s.isEmpty ? null : s;
 }
 
+/// Desconto por quantidade ("a partir de N unidades").
+const String kDiscountVolume = 'volume';
+
+/// Desconto por forma de pagamento (pix, dinheiro...).
+const String kDiscountPayment = 'payment';
+
+/// Regra de desconto de um fornecedor. Vale para as compras feitas com ele.
+class DiscountRule {
+  /// Null enquanto a regra ainda não foi gravada (rascunho no formulário).
+  final int? id;
+  final int supplierId;
+  final String kind;
+
+  /// Só nas regras por pagamento (chave de [kPaymentLabels]).
+  final String? paymentMethod;
+
+  /// Só nas regras por quantidade: a partir de quantas unidades vale.
+  final double? minQuantity;
+  final double percent;
+
+  const DiscountRule({
+    this.id,
+    this.supplierId = 0,
+    required this.kind,
+    this.paymentMethod,
+    this.minQuantity,
+    required this.percent,
+  });
+
+  factory DiscountRule.volume({required double minQuantity, required double percent}) =>
+      DiscountRule(kind: kDiscountVolume, minQuantity: minQuantity, percent: percent);
+
+  factory DiscountRule.payment({required String method, required double percent}) =>
+      DiscountRule(kind: kDiscountPayment, paymentMethod: method, percent: percent);
+
+  bool get isVolume => kind == kDiscountVolume;
+
+  factory DiscountRule.fromMap(Map<String, Object?> m) => DiscountRule(
+        id: (m['id'] as num?)?.toInt(),
+        supplierId: (m['supplier_id'] as num?)?.toInt() ?? 0,
+        kind: m['kind'] as String,
+        paymentMethod: _clean(m['payment_method']),
+        minQuantity: (m['min_quantity'] as num?)?.toDouble(),
+        percent: (m['percent'] as num).toDouble(),
+      );
+
+  Map<String, Object?> toMap(int supplierId) => {
+        'supplier_id': supplierId,
+        'kind': kind,
+        'payment_method': paymentMethod,
+        'min_quantity': minQuantity,
+        'percent': percent,
+      };
+}
+
 class Supplier {
   final int id;
   final String name;
@@ -34,6 +89,9 @@ class Supplier {
   /// Quantos produtos têm este fornecedor cadastrado como o seu fornecedor.
   final int productCount;
 
+  /// Descontos combinados com este fornecedor.
+  final List<DiscountRule> discounts;
+
   const Supplier({
     required this.id,
     required this.name,
@@ -43,9 +101,11 @@ class Supplier {
     this.notes,
     this.purchaseCount = 0,
     this.productCount = 0,
+    this.discounts = const [],
   });
 
-  factory Supplier.fromMap(Map<String, Object?> m) => Supplier(
+  factory Supplier.fromMap(Map<String, Object?> m, {List<DiscountRule> discounts = const []}) =>
+      Supplier(
         id: m['id'] as int,
         name: m['name'] as String,
         contact: _clean(m['contact']),
@@ -54,6 +114,7 @@ class Supplier {
         notes: _clean(m['notes']),
         purchaseCount: (m['purchase_count'] as num?)?.toInt() ?? 0,
         productCount: (m['product_count'] as num?)?.toInt() ?? 0,
+        discounts: discounts,
       );
 }
 
@@ -70,7 +131,12 @@ class Product {
   /// Assinatura visual da foto, usada na busca por imagem.
   final List<double>? photoSignature;
   final int purchaseCount;
+
+  /// Custo real da última compra (já com o desconto aplicado).
   final double? lastPrice;
+
+  /// Preço pelo qual o lojista vende o produto (base da margem).
+  final double? salePrice;
 
   /// Fornecedor cadastrado junto com o produto (pode ser null em produtos antigos).
   final int? supplierId;
@@ -87,6 +153,7 @@ class Product {
     this.photoSignature,
     this.purchaseCount = 0,
     this.lastPrice,
+    this.salePrice,
     this.supplierId,
     this.supplierName,
     this.supplierContact,
@@ -102,6 +169,7 @@ class Product {
         photoSignature: decodeSignature(m['photo_signature']),
         purchaseCount: (m['purchase_count'] as num?)?.toInt() ?? 0,
         lastPrice: (m['last_price'] as num?)?.toDouble(),
+        salePrice: (m['sale_price'] as num?)?.toDouble(),
         supplierId: (m['supplier_id'] as num?)?.toInt(),
         supplierName: _clean(m['supplier_name']),
         supplierContact: _clean(m['supplier_contact']),
@@ -112,12 +180,20 @@ class Purchase {
   final int id;
   final int productId;
   final int supplierId;
+
+  /// Preço unitário de tabela, antes do desconto.
   final double unitPrice;
   final double quantity;
   final DateTime purchasedAt;
   final String? notes;
   final String? productName;
   final String? supplierName;
+
+  /// Desconto total aplicado nesta compra, em % (já combina quantidade e pagamento).
+  final double discountPct;
+
+  /// Chave de [kPaymentLabels] (pix, dinheiro...). Null = não informado.
+  final String? paymentMethod;
 
   const Purchase({
     required this.id,
@@ -129,9 +205,21 @@ class Purchase {
     this.notes,
     this.productName,
     this.supplierName,
+    this.discountPct = 0,
+    this.paymentMethod,
   });
 
-  double get total => unitPrice * quantity;
+  /// Custo real por unidade: preço de tabela menos o desconto.
+  double get netUnitPrice => unitPrice * (1 - discountPct / 100);
+
+  /// Quanto realmente foi pago na compra.
+  double get total => netUnitPrice * quantity;
+
+  /// Quanto teria sido pago sem nenhum desconto.
+  double get grossTotal => unitPrice * quantity;
+
+  /// Quanto o desconto economizou.
+  double get savings => grossTotal - total;
 
   factory Purchase.fromMap(Map<String, Object?> m) => Purchase(
         id: m['id'] as int,
@@ -143,6 +231,8 @@ class Purchase {
         notes: _clean(m['notes']),
         productName: m['product_name'] as String?,
         supplierName: m['supplier_name'] as String?,
+        discountPct: (m['discount_pct'] as num?)?.toDouble() ?? 0,
+        paymentMethod: _clean(m['payment_method']),
       );
 }
 

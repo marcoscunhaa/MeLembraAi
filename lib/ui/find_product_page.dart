@@ -145,11 +145,11 @@ class _FindProductPageState extends State<FindProductPage> {
                   children: [
                     Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: navy)),
                     const SizedBox(height: 2),
-                    Text(subtitle, style: TextStyle(color: Colors.blueGrey.shade600)),
+                    Text(subtitle, style: const TextStyle(color: muted)),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right),
+              const Icon(Icons.chevron_right_rounded, color: subtle),
             ],
           ),
         ),
@@ -219,9 +219,9 @@ class _FindProductPageState extends State<FindProductPage> {
                   subtitle: Text(
                     m.product.lastPrice == null
                         ? m.label
-                        : '${m.label} • último preço ${money.format(m.product.lastPrice)}',
+                        : '${m.label} • último custo ${money.format(m.product.lastPrice)}',
                   ),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(Icons.chevron_right_rounded, color: subtle),
                 ),
               ),
               const SizedBox(height: 8),

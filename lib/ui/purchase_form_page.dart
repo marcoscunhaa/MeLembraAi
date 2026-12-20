@@ -6,7 +6,10 @@ import '../core/theme.dart';
 import '../data/database.dart';
 import '../data/models.dart';
 import '../logic/analytics.dart';
+import '../logic/discounts.dart';
 import 'common.dart';
+import 'form_style.dart';
+import 'purchase_breakdown.dart';
 import 'product_form_page.dart';
 import 'suppliers_page.dart';
 
@@ -24,6 +27,9 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
   final _price = TextEditingController();
   final _quantity = TextEditingController(text: '1');
   final _notes = TextEditingController();
+  final _discount = TextEditingController();
+  bool _discountTouched = false;
+  String? _payment;
 
   List<Product> _products = const [];
   List<Supplier> _suppliers = const [];
@@ -45,6 +51,7 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
     _price.dispose();
     _quantity.dispose();
     _notes.dispose();
+    _discount.dispose();
     super.dispose();
   }
 
@@ -81,11 +88,40 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
         _quantity.text = formatQuantity(editing.quantity);
         _notes.text = editing.notes ?? '';
         _date = editing.purchasedAt;
+        _payment = editing.paymentMethod;
+        _discountTouched = true;
+        _discount.text = editing.discountPct > 0 ? _fmtPct(editing.discountPct) : '';
       } else if (product != null) {
         _supplier = _suggestedSupplier(suppliers, product, history);
+        _payment = history.isEmpty ? null : history.first.paymentMethod;
+        _recalc();
       }
       _loaded = true;
     });
+  }
+
+  String _fmtPct(double v) {
+    final r = double.parse(v.toStringAsFixed(2));
+    return (r == r.roundToDouble() ? r.toInt().toString() : r.toString()).replaceAll('.', ',');
+  }
+
+  List<DiscountRule> get _rules => _supplier?.discounts ?? const [];
+
+  /// Recalcula o desconto a partir das regras do fornecedor, a menos que o usuário tenha digitado o dele.
+  void _recalc() {
+    if (_discountTouched) return;
+    final qty = parseDecimal(_quantity.text);
+    if (qty == null || qty <= 0 || _rules.isEmpty) {
+      _discount.text = '';
+      return;
+    }
+    final r = applyRules(_rules, quantity: qty, paymentMethod: _payment);
+    _discount.text = r.hasAny ? _fmtPct(r.percent) : '';
+  }
+
+  double get _effectiveDiscount {
+    final v = parseDecimal(_discount.text) ?? 0;
+    return v.clamp(0, 99.99).toDouble();
   }
 
   Supplier? _supplierById(List<Supplier> list, int id) {
@@ -113,6 +149,10 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
       if (widget.purchase == null && _supplier == null) {
         _supplier = _suggestedSupplier(_suppliers, product, history);
       }
+      if (widget.purchase == null && _payment == null && history.isNotEmpty) {
+        _payment = history.first.paymentMethod;
+      }
+      _recalc();
     });
   }
 
@@ -135,7 +175,12 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
       labelOf: (s) => s.name,
       subtitleOf: (s) => s.contact,
     );
-    if (picked != null && mounted) setState(() => _supplier = picked);
+    if (picked != null && mounted) {
+      setState(() {
+        _supplier = picked;
+        _recalc();
+      });
+    }
   }
 
   Future<void> _newProduct() async {
@@ -158,6 +203,7 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
   Future<void> _newSupplier() async {
     final id = await showDialog<int>(
       context: context,
+      useSafeArea: false,
       builder: (_) => const SupplierDialog(),
     );
     if (id == null || !mounted) return;
@@ -166,6 +212,7 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
     setState(() {
       _suppliers = suppliers;
       _supplier = _supplierById(suppliers, id);
+      _recalc();
     });
   }
 
@@ -210,6 +257,11 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
       showSnack(context, 'Informe uma quantidade válida.');
       return;
     }
+    final rawDiscount = parseDecimal(_discount.text) ?? 0;
+    if (rawDiscount < 0 || rawDiscount >= 100) {
+      showSnack(context, 'O desconto precisa ficar entre 0% e 99%.');
+      return;
+    }
 
     setState(() => _saving = true);
     try {
@@ -223,6 +275,8 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
           quantity: quantity,
           purchasedAt: _date,
           notes: _notes.text,
+          discountPct: rawDiscount,
+          paymentMethod: _payment,
         );
       } else {
         await db.updatePurchase(
@@ -233,6 +287,8 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
           quantity: quantity,
           purchasedAt: _date,
           notes: _notes.text,
+          discountPct: rawDiscount,
+          paymentMethod: _payment,
         );
       }
       if (mounted) Navigator.pop(context);
@@ -270,7 +326,7 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
       return Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: _hint(
-          icon: Icons.info_outline,
+          icon: Icons.info_outline_rounded,
           color: blue,
           text: 'Primeira compra deste produto: ela vira a referência para as próximas.',
         ),
@@ -278,13 +334,13 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
     }
 
     final typed = parseDecimal(_price.text);
-    final pct = (typed != null && typed > 0) ? pctChange(ref.unitPrice, typed) : null;
+    final pct = (typed != null && typed > 0) ? pctChange(ref.netUnitPrice, netPrice(typed, _effectiveDiscount)) : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: _hint(
-        icon: Icons.history,
+        icon: Icons.history_rounded,
         color: blue,
-        text: 'Última compra: ${money.format(ref.unitPrice)} em ${ref.supplierName} '
+        text: 'Último custo: ${money.format(ref.netUnitPrice)} em ${ref.supplierName} '
             '(${dateFmt.format(ref.purchasedAt)}).',
         trailing: pct == null ? null : ChangeChip(pct: pct),
       ),
@@ -296,7 +352,7 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
@@ -314,6 +370,16 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
     final editing = widget.purchase != null;
     final price = parseDecimal(_price.text);
     final quantity = parseDecimal(_quantity.text);
+    final target = AppDb.instance.settings.targetMarginPct;
+
+    // Quanto cada forma de pagamento desconta neste fornecedor (destaque nos chips).
+    final paymentDiscounts = <String, double>{
+      for (final r in _rules)
+        if (!r.isVolume && r.paymentMethod != null) r.paymentMethod!: r.percent,
+    };
+    final auto = (quantity == null || quantity <= 0 || _rules.isEmpty)
+        ? null
+        : applyRules(_rules, quantity: quantity, paymentMethod: _payment);
 
     return Scaffold(
       appBar: AppBar(
@@ -323,92 +389,145 @@ class _PurchaseFormPageState extends State<PurchaseFormPage> {
             IconButton(
               tooltip: 'Excluir',
               onPressed: _delete,
-              icon: const Icon(Icons.delete_outline),
+              icon: const Icon(Icons.delete_outline_rounded),
             ),
         ],
       ),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 40),
               children: [
-                PickerField(
-                  label: 'Produto *',
-                  valueText: _product?.name,
-                  onTap: _pickProduct,
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: _newProduct,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Cadastrar novo produto'),
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      PickerField(label: 'Produto *', valueText: _product?.name, onTap: _pickProduct),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _newProduct,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Cadastrar novo produto'),
+                        ),
+                      ),
+                      _referenceCard(),
+                      PickerField(label: 'Fornecedor *', valueText: _supplier?.name, onTap: _pickSupplier),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _newSupplier,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Cadastrar novo fornecedor'),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                _referenceCard(),
-                PickerField(
-                  label: 'Fornecedor *',
-                  valueText: _supplier?.name,
-                  onTap: _pickSupplier,
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: _newSupplier,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Cadastrar novo fornecedor'),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _price,
+                const SizedBox(height: 14),
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _price,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                              onChanged: (_) => setState(() {}),
+                              decoration: fieldDecoration('Preço de tabela *', prefixText: r'R$ '),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: _quantity,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                              onChanged: (_) => setState(_recalc),
+                              decoration: fieldDecoration('Quantidade *'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      const Text('Como você pagou',
+                          style: TextStyle(fontWeight: FontWeight.w800, color: navy)),
+                      const SizedBox(height: 10),
+                      PaymentChips(
+                        selected: _payment,
+                        discounts: paymentDiscounts,
+                        onChanged: (v) => setState(() {
+                          _payment = v;
+                          _recalc();
+                        }),
+                      ),
+                      const SizedBox(height: 18),
+                      TextField(
+                        controller: _discount,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(labelText: 'Preço unitário *', prefixText: r'R$ '),
+                        onChanged: (_) => setState(() => _discountTouched = true),
+                        decoration: fieldDecoration(
+                          'Desconto da compra',
+                          icon: Icons.local_offer_outlined,
+                          suffixText: '%',
+                          helper: _discountTouched
+                              ? 'Ajustado por você'
+                              : (auto != null && auto.hasAny
+                                  ? 'Automático: ${discountOrigin(auto) ?? ''}'
+                                  : (_rules.isEmpty
+                                      ? 'Cadastre descontos no fornecedor para calcular sozinho'
+                                      : 'Nenhuma regra do fornecedor vale para esta compra')),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _quantity,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(labelText: 'Quantidade *'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (price != null && quantity != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                    child: Text(
-                      'Total da compra: ${money.format(price * quantity)}',
-                      style: TextStyle(color: Colors.blueGrey.shade600, fontWeight: FontWeight.w700),
-                    ),
+                      if (_discountTouched && _rules.isNotEmpty)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () => setState(() {
+                              _discountTouched = false;
+                              _recalc();
+                            }),
+                            child: const Text('Usar desconto do fornecedor'),
+                          ),
+                        ),
+                    ],
                   ),
-                const SizedBox(height: 12),
-                PickerField(
-                  label: 'Data da compra',
-                  valueText: dateFmt.format(_date),
-                  onTap: _pickDate,
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _notes,
-                  minLines: 2,
-                  maxLines: 4,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(labelText: 'Observações'),
+                const SizedBox(height: 14),
+                PurchaseBreakdown(
+                  listPrice: price,
+                  quantity: quantity,
+                  discountPct: _effectiveDiscount,
+                  paymentMethod: _payment,
+                  rules: _rules,
+                  salePrice: _product?.salePrice,
+                  targetMargin: target,
+                  origin: _discountTouched ? null : (auto == null ? null : discountOrigin(auto)),
+                ),
+                const SizedBox(height: 14),
+                AppCard(
+                  child: Column(
+                    children: [
+                      PickerField(label: 'Data da compra', valueText: dateFmt.format(_date), onTap: _pickDate),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _notes,
+                        minLines: 2,
+                        maxLines: 4,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: fieldDecoration('Observações', icon: Icons.notes_rounded),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 22),
                 FilledButton.icon(
                   onPressed: _saving ? null : _save,
-                  icon: const Icon(Icons.check),
+                  icon: const Icon(Icons.check_rounded),
                   label: Text(_saving ? 'Salvando...' : (editing ? 'Salvar alterações' : 'Registrar compra')),
                 ),
               ],

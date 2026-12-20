@@ -66,6 +66,12 @@ String formatPercent(double pct) {
   return '$sign${pct.abs().toStringAsFixed(1).replaceAll('.', ',')}%';
 }
 
+/// "37,2%" ou "5%" (sem sinal), usado em margens e descontos.
+String formatPlainPercent(double v) {
+  if (v == v.roundToDouble()) return '${v.toInt()}%';
+  return '${v.toStringAsFixed(1).replaceAll('.', ',')}%';
+}
+
 /// Valor curto para eixos de gráfico.
 String compactMoney(double v) {
   if (v.abs() >= 100) return v.toStringAsFixed(0);

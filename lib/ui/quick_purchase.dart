@@ -9,12 +9,14 @@ import '../core/theme.dart';
 import '../data/database.dart';
 import '../data/models.dart';
 import '../logic/analytics.dart';
+import '../logic/discounts.dart';
 import '../logic/image_signature.dart';
 import '../logic/photo_capture.dart';
 import '../logic/quick_match.dart';
 import '../logic/supplier_match.dart';
 import 'common.dart';
 import 'form_style.dart';
+import 'purchase_breakdown.dart';
 import 'product_detail_page.dart';
 import 'scan_page.dart';
 
@@ -140,7 +142,7 @@ class _ChooserSheet extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               'Como você quer identificar o produto?',
-              style: TextStyle(color: Colors.blueGrey.shade600),
+              style: const TextStyle(color: muted),
             ),
             const SizedBox(height: 18),
             _ChoiceTile(
@@ -202,7 +204,7 @@ class _ChoiceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = highlight ? Colors.white : navy;
-    final sub = highlight ? Colors.white70 : Colors.blueGrey.shade600;
+    final sub = highlight ? const Color(0xFFB8C2E0) : muted;
     return Material(
       color: highlight ? navy : bg,
       borderRadius: BorderRadius.circular(20),
@@ -293,6 +295,9 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
   final _price = TextEditingController();
   final _quantity = TextEditingController(text: '1');
   final _notes = TextEditingController();
+  final _salePrice = TextEditingController();
+  final _discount = TextEditingController();
+  String? _payment;
 
   List<Product> _products = const [];
   List<Supplier> _suppliers = const [];
@@ -319,7 +324,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
   @override
   void initState() {
     super.initState();
-    for (final c in [_name, _supplierName, _price, _quantity]) {
+    for (final c in [_name, _supplierName, _price, _quantity, _salePrice, _discount]) {
       c.addListener(_onChanged);
     }
     _init();
@@ -334,6 +339,8 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     _price.dispose();
     _quantity.dispose();
     _notes.dispose();
+    _salePrice.dispose();
+    _discount.dispose();
     super.dispose();
   }
 
@@ -345,6 +352,27 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
       if (_priceError != null && (parseDecimal(_price.text) ?? 0) > 0) _priceError = null;
       if (_qtyError != null && (parseDecimal(_quantity.text) ?? 0) > 0) _qtyError = null;
     });
+  }
+
+  /// Regras de desconto do fornecedor digitado (vazio se ele ainda não existe).
+  List<DiscountRule> get _rules {
+    final typed = _supplierName.text.trim();
+    if (typed.isEmpty) return const [];
+    return findSupplierByName(_suppliers, typed)?.discounts ?? const [];
+  }
+
+  DiscountResult? get _auto {
+    final qty = parseDecimal(_quantity.text);
+    if (qty == null || qty <= 0 || _rules.isEmpty) return null;
+    return applyRules(_rules, quantity: qty, paymentMethod: _payment);
+  }
+
+  /// Desconto digitado à mão (se houver) ou o automático das regras do fornecedor.
+  double get _effectiveDiscount {
+    if (_discount.text.trim().isNotEmpty) {
+      return (parseDecimal(_discount.text) ?? 0).clamp(0, 99.99).toDouble();
+    }
+    return _auto?.percent ?? 0;
   }
 
   String _fmtPrice(double v) => v.toStringAsFixed(2).replaceAll('.', ',');
@@ -407,7 +435,10 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     _supplierName.text = defaults.supplierName ?? '';
     _supplierContact.text = defaults.supplierContact ?? '';
     _price.text = defaults.price == null ? '' : _fmtPrice(defaults.price!);
+    _salePrice.text = product.salePrice == null ? '' : _fmtPrice(product.salePrice!);
+    _discount.clear();
     setState(() {
+      _payment = defaults.paymentMethod ?? _payment;
       _product = product;
       _history = history;
       _rejectedId = null;
@@ -421,6 +452,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     _supplierName.clear();
     _supplierContact.clear();
     _price.clear();
+    _salePrice.clear();
     setState(() {
       if (_autoMatched && old != null) _rejectedId = old.id;
       _product = null;
@@ -456,11 +488,25 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     final supplier = _supplierName.text.trim();
     final price = parseDecimal(_price.text);
     final quantity = parseDecimal(_quantity.text);
+    final saleText = _salePrice.text.trim();
+    final sale = saleText.isEmpty ? null : parseDecimal(saleText);
 
     final nameError = (product == null && typedName.isEmpty) ? 'Informe o nome do produto.' : null;
     final supplierError = supplier.isEmpty ? 'Informe o fornecedor.' : null;
     final priceError = (price == null || price <= 0) ? 'Informe o preço.' : null;
     final qtyError = (quantity == null || quantity <= 0) ? 'Quantidade inválida.' : null;
+    final manual = parseDecimal(_discount.text);
+    if (_discount.text.trim().isNotEmpty && (manual == null || manual < 0 || manual >= 100)) {
+      setState(() {
+        _showMore = true;
+        _saveError = 'O desconto precisa ficar entre 0% e 99%.';
+      });
+      return;
+    }
+    if (saleText.isNotEmpty && (sale == null || sale <= 0)) {
+      setState(() => _saveError = 'Preço de venda inválido.');
+      return;
+    }
     if (nameError != null || supplierError != null || priceError != null || qtyError != null) {
       setState(() {
         _nameError = nameError;
@@ -503,6 +549,9 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
         quantity: quantity!,
         purchasedAt: _date,
         notes: _notes.text,
+        discountPct: _effectiveDiscount,
+        paymentMethod: _payment,
+        salePrice: sale,
       );
       if (!mounted) return;
       Navigator.pop(
@@ -569,7 +618,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
           const SizedBox(width: 8),
           Text(
             'Procurando produto parecido...',
-            style: TextStyle(color: Colors.blueGrey.shade600, fontWeight: FontWeight.w600),
+            style: const TextStyle(color: muted, fontWeight: FontWeight.w600),
           ),
         ],
       );
@@ -597,7 +646,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
       key = 'manual';
       badge = Text(
         'Informe o produto, o fornecedor e o valor.',
-        style: TextStyle(color: Colors.blueGrey.shade600),
+        style: const TextStyle(color: muted),
       );
     }
     return AnimatedSwitcher(
@@ -636,7 +685,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
             fontSize: 12.5,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.4,
-            color: Colors.blueGrey.shade500,
+            color: subtle,
           ),
         ),
       );
@@ -645,7 +694,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     final last = _history.isEmpty ? null : _history.first;
     final detail = [
       if (product.category != null) product.category!,
-      if (last != null) 'último preço ${money.format(last.unitPrice)}' else 'sem compras ainda',
+      if (last != null) 'último custo ${money.format(last.netUnitPrice)}' else 'sem compras ainda',
     ].join(' • ');
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
@@ -669,7 +718,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: navy),
                 ),
                 const SizedBox(height: 2),
-                Text(detail, style: TextStyle(fontSize: 12.5, color: Colors.blueGrey.shade600)),
+                Text(detail, style: const TextStyle(fontSize: 12.5, color: muted)),
               ],
             ),
           ),
@@ -706,8 +755,8 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
                   Text(
                     p.lastPrice == null
                         ? m.label
-                        : '${m.label} • último preço ${money.format(p.lastPrice)}',
-                    style: TextStyle(fontSize: 12.5, color: Colors.blueGrey.shade600),
+                        : '${m.label} • último custo ${money.format(p.lastPrice)}',
+                    style: const TextStyle(fontSize: 12.5, color: muted),
                   ),
                 ],
               ),
@@ -849,7 +898,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
       );
     }
     final ref = _history.first;
-    final pct = (typed != null && typed > 0) ? pctChange(ref.unitPrice, typed) : null;
+    final pct = (typed != null && typed > 0) ? pctChange(ref.netUnitPrice, netPrice(typed, _effectiveDiscount)) : null;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Container(
@@ -864,7 +913,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Última: ${money.format(ref.unitPrice)} em ${ref.supplierName} '
+                'Último custo: ${money.format(ref.netUnitPrice)} em ${ref.supplierName} '
                 '(${dateFmt.format(ref.purchasedAt)})',
                 style: const TextStyle(color: blue, fontWeight: FontWeight.w700),
               ),
@@ -895,7 +944,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                 decoration: fieldDecoration(
-                  'Preço unitário *',
+                  'Preço de tabela *',
                   prefixText: r'R$ ',
                   error: _priceError,
                 ),
@@ -914,6 +963,39 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
           ],
         ),
         _referenceHint(),
+        const SizedBox(height: 16),
+        _label('FORMA DE PAGAMENTO'),
+        PaymentChips(
+          selected: _payment,
+          discounts: {
+            for (final r in _rules)
+              if (!r.isVolume && r.paymentMethod != null) r.paymentMethod!: r.percent,
+          },
+          onChanged: (v) => setState(() => _payment = v),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _salePrice,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+          decoration: fieldDecoration(
+            'Preço de venda (opcional)',
+            icon: Icons.sell_outlined,
+            prefixText: r'R$ ',
+            helper: 'Com ele o app calcula sua margem de lucro',
+          ),
+        ),
+        const SizedBox(height: 14),
+        PurchaseBreakdown(
+          listPrice: price,
+          quantity: quantity,
+          discountPct: _effectiveDiscount,
+          paymentMethod: _payment,
+          rules: _rules,
+          salePrice: parseDecimal(_salePrice.text),
+          targetMargin: AppDb.instance.settings.targetMarginPct,
+          origin: _discount.text.trim().isNotEmpty || _auto == null ? null : discountOrigin(_auto!),
+        ),
         const SizedBox(height: 12),
         Row(
           children: [
@@ -923,18 +1005,10 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  side: BorderSide(color: Colors.blueGrey.shade100),
+                  side: BorderSide(color: hairline),
                 ),
                 icon: const Icon(Icons.event_outlined, size: 19),
                 label: Text(isToday ? 'Hoje' : dateFmt.format(_date)),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                (price != null && quantity != null) ? 'Total ${money.format(price * quantity)}' : '',
-                textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: navy),
               ),
             ),
           ],
@@ -962,6 +1036,20 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
             ),
             const SizedBox(height: 12),
           ],
+          TextField(
+            controller: _discount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            decoration: fieldDecoration(
+              'Desconto à mão',
+              icon: Icons.local_offer_outlined,
+              suffixText: '%',
+              helper: _auto != null && _auto!.hasAny
+                  ? 'Em branco = automático (${discountOrigin(_auto!) ?? ''})'
+                  : 'Em branco = usar as regras do fornecedor',
+            ),
+          ),
+          const SizedBox(height: 12),
           TextField(
             controller: _notes,
             minLines: 2,

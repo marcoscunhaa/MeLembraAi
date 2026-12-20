@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -5,23 +6,41 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../logic/analytics.dart';
 import '../logic/image_signature.dart';
+import '../logic/margin.dart';
+import '../logic/notifier.dart';
 import '../logic/supplier_match.dart';
 import 'models.dart';
+import 'settings.dart';
 
-const int kSchemaVersion = 3;
+const int kSchemaVersion = 4;
 
 /// Cada statement fica em uma única linha: o mesmo texto vai para o banco (onCreate)
 /// e para o cabeçalho do data.sql.
 const List<String> kSchemaStatements = [
   'CREATE TABLE IF NOT EXISTS suppliers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, contact TEXT, phone TEXT, email TEXT, notes TEXT, created_at TEXT NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, barcode TEXT UNIQUE, description TEXT, photo_path TEXT, photo_signature TEXT, supplier_id INTEGER REFERENCES suppliers(id), created_at TEXT NOT NULL)',
-  'CREATE TABLE IF NOT EXISTS purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, unit_price REAL NOT NULL, quantity REAL NOT NULL, purchased_at TEXT NOT NULL, notes TEXT, FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(supplier_id) REFERENCES suppliers(id))',
+  'CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT, barcode TEXT UNIQUE, description TEXT, photo_path TEXT, photo_signature TEXT, supplier_id INTEGER REFERENCES suppliers(id), sale_price REAL, created_at TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS supplier_discounts (id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id INTEGER NOT NULL, kind TEXT NOT NULL, payment_method TEXT, min_quantity REAL, percent REAL NOT NULL, FOREIGN KEY(supplier_id) REFERENCES suppliers(id))',
+  'CREATE TABLE IF NOT EXISTS purchases (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, supplier_id INTEGER NOT NULL, unit_price REAL NOT NULL, quantity REAL NOT NULL, purchased_at TEXT NOT NULL, notes TEXT, discount_pct REAL NOT NULL DEFAULT 0, payment_method TEXT, FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(supplier_id) REFERENCES suppliers(id))',
+  'CREATE TABLE IF NOT EXISTS app_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS idx_purchases_product_date ON purchases(product_id, purchased_at)',
 ];
 
-final RegExp _restorableLine =
-    RegExp(r'^(INSERT INTO|DELETE FROM) (suppliers|products|purchases)\b');
+/// Tabelas que entram no data.sql, dos pais para os filhos (ordem de INSERT).
+const List<String> kDataTables = [
+  'suppliers',
+  'products',
+  'supplier_discounts',
+  'purchases',
+  'app_settings',
+];
+
+/// Só estas linhas do arquivo são executadas na restauração: INSERT nas tabelas do app,
+/// exatamente no formato que o próprio app grava.
+final RegExp _restorableLine = RegExp(
+  r'^INSERT INTO (suppliers|products|supplier_discounts|purchases|app_settings) \([a-z_, ]+\) VALUES \(.*\);$',
+);
 
 /// Banco de dados do app (SQLite) + espelho em data.sql.
 ///
@@ -39,6 +58,9 @@ class AppDb extends ChangeNotifier {
   DateTime? lastBackupAt;
   String? lastBackupError;
   Future<void> _backupQueue = Future<void>.value();
+
+  /// Preferências do usuário (avisos, margem desejada).
+  AppSettings settings = const AppSettings();
 
   Database get db {
     final d = _db;
@@ -72,10 +94,19 @@ class AppDb extends ChangeNotifier {
               'ALTER TABLE products ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
           await _backfillProductSuppliers(d);
         }
+        if (oldVersion < 4) {
+          await d.execute('ALTER TABLE products ADD COLUMN sale_price REAL');
+          await d.execute(
+              'ALTER TABLE purchases ADD COLUMN discount_pct REAL NOT NULL DEFAULT 0');
+          await d.execute('ALTER TABLE purchases ADD COLUMN payment_method TEXT');
+          await d.execute(kSchemaStatements[2]);
+          await d.execute(kSchemaStatements[4]);
+        }
       },
     );
 
     await _restoreIfEmpty();
+    await _loadSettings();
     await exportSql();
   }
 
@@ -105,7 +136,7 @@ UPDATE products SET supplier_id = (
     final file = File(sqlPath);
     if (!await file.exists()) return;
     try {
-      await importSqlText(await file.readAsString());
+      await importBackup(await file.readAsString(), keepSafetyCopy: false);
     } catch (e) {
       // Preserva o arquivo original para não sobrescrevê-lo com um backup vazio.
       lastBackupError = 'Não foi possível restaurar o data.sql: $e';
@@ -115,24 +146,57 @@ UPDATE products SET supplier_id = (
     }
   }
 
-  /// Executa somente as linhas INSERT/DELETE das três tabelas do app.
-  Future<int> importSqlText(String text) async {
+  /// Substitui TODOS os dados do app pelo conteúdo de um backup (data.sql).
+  ///
+  /// Tudo acontece numa única transação: se qualquer linha falhar, nada é alterado.
+  /// Antes de trocar, o data.sql atual é copiado para `data.sql.antes-da-importacao`.
+  /// Devolve quantos registros foram importados.
+  Future<int> importBackup(String text, {bool keepSafetyCopy = true}) async {
     final statements = text
         .split('\n')
         .map((line) => line.trim())
         .where(_restorableLine.hasMatch)
         .toList();
-    if (statements.isEmpty) return 0;
+    final looksLikeBackup = text.contains('CREATE TABLE IF NOT EXISTS suppliers') ||
+        text.contains('-- schema-version:');
+    if (statements.isEmpty && !looksLikeBackup) {
+      throw const AppException(
+        'Este arquivo não parece ser um backup do Me Lembra Aí (data.sql).',
+      );
+    }
+
+    if (keepSafetyCopy) {
+      try {
+        final current = File(sqlPath);
+        if (await current.exists()) {
+          await current.copy('$sqlPath.antes-da-importacao');
+        }
+      } catch (_) {
+        // A cópia de segurança é um extra: não impede a importação.
+      }
+    }
+
     // data.sql de versões antigas não tem o fornecedor do produto: nesse caso ele é reconstruído.
     final versionMatch = RegExp(r'^-- schema-version: (\d+)', multiLine: true).firstMatch(text);
     final fileVersion = int.tryParse(versionMatch?.group(1) ?? '') ?? 1;
-    await db.transaction((txn) async {
-      for (final statement in statements) {
-        await txn.execute(statement);
-      }
-      if (fileVersion < 3) await _backfillProductSuppliers(txn);
-    });
+
+    try {
+      await db.transaction((txn) async {
+        for (final table in kDataTables.reversed) {
+          await txn.delete(table);
+        }
+        for (final statement in statements) {
+          await txn.execute(statement);
+        }
+        if (fileVersion < 3) await _backfillProductSuppliers(txn);
+      });
+    } on DatabaseException catch (e) {
+      throw AppException('O arquivo está inconsistente e nada foi alterado: $e');
+    }
+
+    await _loadSettings();
     notifyListeners();
+    await exportSql();
     return statements.length;
   }
 
@@ -156,10 +220,10 @@ UPDATE products SET supplier_id = (
 
   Future<void> _writeSql() async {
     try {
-      const tables = ['suppliers', 'products', 'purchases'];
       final data = await db.transaction((txn) async {
         return <String, List<Map<String, Object?>>>{
-          for (final t in tables) t: await txn.query(t, orderBy: 'id'),
+          for (final t in kDataTables)
+            t: await txn.query(t, orderBy: t == 'app_settings' ? 'setting_key' : 'id'),
         };
       });
 
@@ -174,10 +238,10 @@ UPDATE products SET supplier_id = (
         ..writeln('PRAGMA foreign_keys = OFF;')
         ..writeln('BEGIN TRANSACTION;');
       // Filhos antes dos pais ao apagar; pais antes dos filhos ao inserir.
-      for (final t in tables.reversed) {
+      for (final t in kDataTables.reversed) {
         out.writeln('DELETE FROM $t;');
       }
-      for (final t in tables) {
+      for (final t in kDataTables) {
         for (final row in data[t]!) {
           final cols = row.keys.join(', ');
           final vals = row.values.map(_sqlValue).join(', ');
@@ -215,6 +279,30 @@ UPDATE products SET supplier_id = (
     await exportSql();
     return result;
   }
+
+  // ---------------------------------------------------------------------------
+  // Preferências
+  // ---------------------------------------------------------------------------
+
+  Future<void> _loadSettings() async {
+    final rows = await db.query('app_settings');
+    settings = AppSettings.fromMap({
+      for (final r in rows) r['setting_key'] as String: r['setting_value'] as String,
+    });
+  }
+
+  Future<void> saveSettings(AppSettings next) => _write(() async {
+        final batch = db.batch();
+        for (final entry in next.toMap().entries) {
+          batch.insert(
+            'app_settings',
+            {'setting_key': entry.key, 'setting_value': entry.value},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+        settings = next;
+      });
 
   // ---------------------------------------------------------------------------
   // Fotos
@@ -278,12 +366,13 @@ UPDATE products SET supplier_id = (
   // Consultas
   // ---------------------------------------------------------------------------
 
+  /// last_price é o custo REAL da última compra (preço de tabela já com o desconto).
   static const String _productSelect = '''
 SELECT p.*,
   sp.name AS supplier_name,
   sp.contact AS supplier_contact,
   (SELECT COUNT(*) FROM purchases h WHERE h.product_id = p.id) AS purchase_count,
-  (SELECT h.unit_price FROM purchases h WHERE h.product_id = p.id
+  (SELECT h.unit_price * (1 - h.discount_pct / 100.0) FROM purchases h WHERE h.product_id = p.id
      ORDER BY h.purchased_at DESC, h.id DESC LIMIT 1) AS last_price
 FROM products p
 LEFT JOIN suppliers sp ON sp.id = p.supplier_id''';
@@ -325,13 +414,31 @@ JOIN suppliers s ON s.id = h.supplier_id''';
     return rows.isEmpty ? null : Product.fromMap(rows.first);
   }
 
+  /// Regras de desconto de todos os fornecedores, agrupadas pelo id do fornecedor.
+  Future<Map<int, List<DiscountRule>>> discountRulesBySupplier() async {
+    final rows = await db.query(
+      'supplier_discounts',
+      orderBy: 'supplier_id, kind, min_quantity, id',
+    );
+    final map = <int, List<DiscountRule>>{};
+    for (final row in rows) {
+      final rule = DiscountRule.fromMap(row);
+      (map[rule.supplierId] ??= <DiscountRule>[]).add(rule);
+    }
+    return map;
+  }
+
   Future<List<Supplier>> suppliers() async {
     final rows = await db.rawQuery('''
 SELECT s.*,
   (SELECT COUNT(*) FROM purchases h WHERE h.supplier_id = s.id) AS purchase_count,
   (SELECT COUNT(*) FROM products p WHERE p.supplier_id = s.id) AS product_count
 FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
-    return rows.map(Supplier.fromMap).toList();
+    final rules = await discountRulesBySupplier();
+    return [
+      for (final row in rows)
+        Supplier.fromMap(row, discounts: rules[row['id'] as int] ?? const <DiscountRule>[]),
+    ];
   }
 
   /// Histórico do produto, da compra mais recente para a mais antiga.
@@ -374,18 +481,36 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     return (s == null || s.isEmpty) ? null : s;
   }
 
+  /// Troca todas as regras de desconto do fornecedor pelas informadas.
+  Future<void> _replaceRules(
+    DatabaseExecutor ex,
+    int supplierId,
+    List<DiscountRule> rules,
+  ) async {
+    await ex.delete('supplier_discounts', where: 'supplier_id = ?', whereArgs: [supplierId]);
+    for (final rule in rules) {
+      await ex.insert('supplier_discounts', rule.toMap(supplierId));
+    }
+  }
+
   Future<int> addSupplier({
     required String name,
     String? contact,
     String? phone,
     String? email,
     String? notes,
+    List<DiscountRule> discounts = const [],
   }) =>
-      _write(() => db.insert('suppliers', {
-            ..._supplierMap(name: name, contact: contact, phone: phone, email: email, notes: notes),
-            'created_at': DateTime.now().toIso8601String(),
+      _write(() => db.transaction((txn) async {
+            final id = await txn.insert('suppliers', {
+              ..._supplierMap(name: name, contact: contact, phone: phone, email: email, notes: notes),
+              'created_at': DateTime.now().toIso8601String(),
+            });
+            await _replaceRules(txn, id, discounts);
+            return id;
           }));
 
+  /// [discounts] null = não mexe nas regras; lista (mesmo vazia) = substitui todas.
   Future<void> updateSupplier(
     int id, {
     required String name,
@@ -393,13 +518,17 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? phone,
     String? email,
     String? notes,
+    List<DiscountRule>? discounts,
   }) =>
-      _write(() => db.update(
-            'suppliers',
-            _supplierMap(name: name, contact: contact, phone: phone, email: email, notes: notes),
-            where: 'id = ?',
-            whereArgs: [id],
-          ));
+      _write(() => db.transaction((txn) async {
+            await txn.update(
+              'suppliers',
+              _supplierMap(name: name, contact: contact, phone: phone, email: email, notes: notes),
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+            if (discounts != null) await _replaceRules(txn, id, discounts);
+          }));
 
   Future<void> deleteSupplier(int id) => _write(() async {
         final used = Sqflite.firstIntValue(await db
@@ -413,6 +542,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
         await db.transaction((txn) async {
           await txn.update('products', {'supplier_id': null},
               where: 'supplier_id = ?', whereArgs: [id]);
+          await txn.delete('supplier_discounts', where: 'supplier_id = ?', whereArgs: [id]);
           await txn.delete('suppliers', where: 'id = ?', whereArgs: [id]);
         });
       });
@@ -453,6 +583,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     String? photoFile,
     List<double>? photoSignature,
     int? supplierId,
+    double? salePrice,
   }) =>
       {
         'name': name.trim(),
@@ -463,6 +594,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
         'photo_signature':
             (photoSignature == null || photoSignature.isEmpty) ? null : encodeSignature(photoSignature),
         'supplier_id': supplierId,
+        'sale_price': (salePrice == null || salePrice <= 0) ? null : salePrice,
       };
 
   /// Cadastra o produto e, na mesma transação, o fornecedor informado:
@@ -476,6 +608,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     List<double>? photoSignature,
     String? supplierName,
     String? supplierContact,
+    double? salePrice,
   }) =>
       _write(() => db.transaction((txn) async {
             final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
@@ -488,13 +621,14 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
                 photoFile: photoFile,
                 photoSignature: photoSignature,
                 supplierId: supplierId,
+                salePrice: salePrice,
               ),
               'created_at': DateTime.now().toIso8601String(),
             });
           }));
 
   /// Atualiza o produto e o vínculo com o fornecedor. Nome do fornecedor em branco
-  /// remove o vínculo (o fornecedor em si continua cadastrado).
+  /// remove o vínculo (o fornecedor em si continua cadastrado). [salePrice] null = sem preço de venda.
   Future<void> updateProduct(
     int id, {
     required String name,
@@ -505,6 +639,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     List<double>? photoSignature,
     String? supplierName,
     String? supplierContact,
+    double? salePrice,
   }) =>
       _write(() async {
         final old = await db.query('products', columns: ['photo_path'], where: 'id = ?', whereArgs: [id]);
@@ -520,6 +655,7 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
               photoFile: photoFile,
               photoSignature: photoSignature,
               supplierId: supplierId,
+              salePrice: salePrice,
             ),
             where: 'id = ?',
             whereArgs: [id],
@@ -530,6 +666,14 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
           await _deletePhoto(oldPhoto);
         }
       });
+
+  /// Só o preço de venda (edição rápida na tela do produto). Null remove o preço.
+  Future<void> setSalePrice(int productId, double? salePrice) => _write(() => db.update(
+        'products',
+        {'sale_price': (salePrice == null || salePrice <= 0) ? null : salePrice},
+        where: 'id = ?',
+        whereArgs: [productId],
+      ));
 
   Future<void> deleteProduct(int id) => _write(() async {
         final used = Sqflite.firstIntValue(await db
@@ -555,6 +699,8 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     required double quantity,
     required DateTime purchasedAt,
     String? notes,
+    double discountPct = 0,
+    String? paymentMethod,
   }) =>
       {
         'product_id': productId,
@@ -564,8 +710,12 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
         'purchased_at':
             DateTime(purchasedAt.year, purchasedAt.month, purchasedAt.day).toIso8601String(),
         'notes': _nullIfBlank(notes),
+        'discount_pct': discountPct.clamp(0.0, 100.0),
+        'payment_method': _nullIfBlank(paymentMethod),
       };
 
+  /// [unitPrice] é o preço de tabela; [discountPct] é o desconto total já calculado (quantidade
+  /// + pagamento). O custo real da compra é unitPrice x (1 - discountPct/100).
   Future<int> addPurchase({
     required int productId,
     required int supplierId,
@@ -573,25 +723,32 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     required double quantity,
     required DateTime purchasedAt,
     String? notes,
-  }) =>
-      _write(() => db.insert(
-            'purchases',
-            _purchaseMap(
-              productId: productId,
-              supplierId: supplierId,
-              unitPrice: unitPrice,
-              quantity: quantity,
-              purchasedAt: purchasedAt,
-              notes: notes,
-            ),
-          ));
+    double discountPct = 0,
+    String? paymentMethod,
+  }) async {
+    final id = await _write(() => db.insert(
+          'purchases',
+          _purchaseMap(
+            productId: productId,
+            supplierId: supplierId,
+            unitPrice: unitPrice,
+            quantity: quantity,
+            purchasedAt: purchasedAt,
+            notes: notes,
+            discountPct: discountPct,
+            paymentMethod: paymentMethod,
+          ),
+        ));
+    unawaited(_alertAfterPurchase(productId, id));
+    return id;
+  }
 
   /// Lança uma compra de uma vez só, sem passar por cadastros separados: produto (existente
   /// em [productId] ou novo a partir de [productName]), fornecedor (reaproveitado pelo nome ou
   /// novo) e a compra, tudo na mesma transação. Se algo falhar, nada fica gravado.
   ///
-  /// Em produto já cadastrado, completa o que faltava (fornecedor e foto) sem sobrescrever.
-  /// [photoFile] deve ser um arquivo já copiado para a pasta do app (savePhotoCopy).
+  /// Em produto já cadastrado, completa o que faltava (fornecedor, foto e preço de venda) sem
+  /// sobrescrever. [photoFile] deve ser um arquivo já copiado para a pasta do app (savePhotoCopy).
   Future<QuickPurchaseResult> addQuickPurchase({
     int? productId,
     String? productName,
@@ -605,59 +762,76 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     required double quantity,
     required DateTime purchasedAt,
     String? notes,
-  }) =>
-      _write(() => db.transaction((txn) async {
-            final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
-            if (supplierId == null) throw const AppException('Informe o fornecedor.');
+    double discountPct = 0,
+    String? paymentMethod,
+    double? salePrice,
+  }) async {
+    final result = await _write(() => db.transaction((txn) async {
+          final supplierId = await _resolveSupplier(txn, supplierName, supplierContact);
+          if (supplierId == null) throw const AppException('Informe o fornecedor.');
 
-            var pid = productId;
-            if (pid == null) {
-              final name = _nullIfBlank(productName);
-              if (name == null) throw const AppException('Informe o nome do produto.');
-              pid = await txn.insert('products', {
-                ..._productMap(
-                  name: name,
-                  category: category,
-                  barcode: barcode,
-                  photoFile: photoFile,
-                  photoSignature: photoSignature,
-                  supplierId: supplierId,
-                ),
-                'created_at': DateTime.now().toIso8601String(),
-              });
-            } else {
-              await txn.rawUpdate(
-                'UPDATE products SET supplier_id = ? WHERE id = ? AND supplier_id IS NULL',
-                [supplierId, pid],
-              );
-              if (photoFile != null) {
-                await txn.update(
-                  'products',
-                  {
-                    'photo_path': photoFile,
-                    'photo_signature': (photoSignature == null || photoSignature.isEmpty)
-                        ? null
-                        : encodeSignature(photoSignature),
-                  },
-                  where: 'id = ? AND photo_path IS NULL',
-                  whereArgs: [pid],
-                );
-              }
-            }
-
-            final purchaseId = await txn.insert(
-              'purchases',
-              _purchaseMap(
-                productId: pid,
+          var pid = productId;
+          if (pid == null) {
+            final name = _nullIfBlank(productName);
+            if (name == null) throw const AppException('Informe o nome do produto.');
+            pid = await txn.insert('products', {
+              ..._productMap(
+                name: name,
+                category: category,
+                barcode: barcode,
+                photoFile: photoFile,
+                photoSignature: photoSignature,
                 supplierId: supplierId,
-                unitPrice: unitPrice,
-                quantity: quantity,
-                purchasedAt: purchasedAt,
-                notes: notes,
+                salePrice: salePrice,
               ),
+              'created_at': DateTime.now().toIso8601String(),
+            });
+          } else {
+            await txn.rawUpdate(
+              'UPDATE products SET supplier_id = ? WHERE id = ? AND supplier_id IS NULL',
+              [supplierId, pid],
             );
-            return QuickPurchaseResult(productId: pid, purchaseId: purchaseId);
-          }));
+            if (salePrice != null && salePrice > 0) {
+              await txn.update(
+                'products',
+                {'sale_price': salePrice},
+                where: 'id = ?',
+                whereArgs: [pid],
+              );
+            }
+            if (photoFile != null) {
+              await txn.update(
+                'products',
+                {
+                  'photo_path': photoFile,
+                  'photo_signature': (photoSignature == null || photoSignature.isEmpty)
+                      ? null
+                      : encodeSignature(photoSignature),
+                },
+                where: 'id = ? AND photo_path IS NULL',
+                whereArgs: [pid],
+              );
+            }
+          }
+
+          final purchaseId = await txn.insert(
+            'purchases',
+            _purchaseMap(
+              productId: pid,
+              supplierId: supplierId,
+              unitPrice: unitPrice,
+              quantity: quantity,
+              purchasedAt: purchasedAt,
+              notes: notes,
+              discountPct: discountPct,
+              paymentMethod: paymentMethod,
+            ),
+          );
+          return QuickPurchaseResult(productId: pid, purchaseId: purchaseId);
+        }));
+    unawaited(_alertAfterPurchase(result.productId, result.purchaseId));
+    return result;
+  }
 
   Future<void> updatePurchase(
     int id, {
@@ -667,6 +841,8 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
     required double quantity,
     required DateTime purchasedAt,
     String? notes,
+    double discountPct = 0,
+    String? paymentMethod,
   }) =>
       _write(() => db.update(
             'purchases',
@@ -677,6 +853,8 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
               quantity: quantity,
               purchasedAt: purchasedAt,
               notes: notes,
+              discountPct: discountPct,
+              paymentMethod: paymentMethod,
             ),
             where: 'id = ?',
             whereArgs: [id],
@@ -684,4 +862,47 @@ FROM suppliers s ORDER BY s.name COLLATE NOCASE''');
 
   Future<void> deletePurchase(int id) =>
       _write(() => db.delete('purchases', where: 'id = ?', whereArgs: [id]));
+
+  // ---------------------------------------------------------------------------
+  // Avisos no celular
+  // ---------------------------------------------------------------------------
+
+  /// Depois de lançar uma compra: se o custo real do produto subiu (ou caiu, se o usuário
+  /// quiser) além da variação mínima, manda uma notificação para a barra do celular.
+  /// Nunca atrapalha o salvamento: qualquer falha aqui é ignorada.
+  Future<void> _alertAfterPurchase(int productId, int purchaseId) async {
+    try {
+      final s = settings;
+      if (!s.notifyOnIncrease && !s.notifyOnDrop) return;
+
+      final history = await purchasesForProduct(productId);
+      final change = detectPriceChange(history, purchaseId);
+      if (change == null) return;
+
+      final up = change.pct > 0;
+      if (up && !s.notifyOnIncrease) return;
+      if (!up && !s.notifyOnDrop) return;
+      if (change.pct.abs() < s.minChangePct) return;
+
+      final product = await productById(productId);
+      if (product == null) return;
+
+      await PriceNotifier.instance.showPriceChange(
+        productId: productId,
+        productName: product.name,
+        supplierName: change.current.supplierName,
+        oldCost: change.previous.netUnitPrice,
+        newCost: change.current.netUnitPrice,
+        pct: change.pct,
+        impact: marginImpact(
+          salePrice: product.salePrice,
+          oldCost: change.previous.netUnitPrice,
+          newCost: change.current.netUnitPrice,
+        ),
+        supplierChanged: change.previous.supplierId != change.current.supplierId,
+      );
+    } catch (_) {
+      // Sem permissão ou sem suporte a notificações: a compra já foi salva, seguimos.
+    }
+  }
 }
