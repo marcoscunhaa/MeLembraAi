@@ -1,0 +1,102 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # O repositório guarda só o código Dart e o Android. A pasta ios/ é gerada aqui,
+      # a cada build, com o mesmo código do app (nada em lib/ é alterado).
+      - name: Generate iOS project
+        run: |
+          flutter create --platforms=ios --org com.precocerto --project-name precocerto .
+          git checkout -- lib test pubspec.yaml analysis_options.yaml android README.md 2>/dev/null || true
+          git status --short
+
+      - name: Configure iOS project
+        run: |
+          PLIST=ios/Runner/Info.plist
+          set_key() {
+            /usr/libexec/PlistBuddy -c "Add :$1 string $2" "$PLIST" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Set :$1 $2" "$PLIST"
+          }
+          set_key CFBundleDisplayName "Me Lembra Aí"
+          set_key NSCameraUsageDescription "O app usa a câmera para fotografar produtos e ler códigos de barras."
+          set_key NSPhotoLibraryUsageDescription "O app acessa suas fotos para escolher a imagem de um produto."
+          set_key NSPhotoLibraryAddUsageDescription "O app pode salvar fotos de produtos na sua galeria."
+
+          python3 - <<'PY'
+          import re, pathlib
+
+          # mobile_scanner exige iOS 15.5 ou mais novo.
+          pbx = pathlib.Path("ios/Runner.xcodeproj/project.pbxproj")
+          pbx.write_text(re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;",
+                                "IPHONEOS_DEPLOYMENT_TARGET = 15.5;", pbx.read_text()))
+
+          pod = pathlib.Path("ios/Podfile")
+          text = pod.read_text()
+          if re.search(r"^#?\s*platform :ios", text, re.M):
+              text = re.sub(r"^#?\s*platform :ios.*$", "platform :ios, '15.5'", text, count=1, flags=re.M)
+          else:
+              text = "platform :ios, '15.5'\n" + text
+          pod.write_text(text)
+
+          # Mostrar as notificações também com o app aberto (flutter_local_notifications).
+          app = pathlib.Path("ios/Runner/AppDelegate.swift")
+          src = app.read_text()
+          if "UNUserNotificationCenter" not in src:
+              src = "import UserNotifications\n" + src
+              src = re.sub(
+                  r"^(\s*)(return super\.application\(application, didFinishLaunchingWithOptions: launchOptions\))",
+                  r"\1UNUserNotificationCenter.current().delegate = self as UNUserNotificationCenterDelegate\n\1\2",
+                  src, count=1, flags=re.M)
+              app.write_text(src)
+          print(src)
+          PY
+
+      - name: Build iOS (sem assinatura)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry MeLembraAi-ios-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: MeLembraAi-ios-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

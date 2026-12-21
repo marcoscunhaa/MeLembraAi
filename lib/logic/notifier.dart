@@ -2,7 +2,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../core/format.dart';
 
-/// Avisos no celular (barra de notificações do Android), fora do app.
+/// Avisos no celular (Android e iPhone), fora do app.
 ///
 /// Tudo é local: nada sai do aparelho. A notificação fica na barra até o usuário vê-la,
 /// e tocar nela abre o histórico do produto.
@@ -25,8 +25,14 @@ class PriceNotifier {
   Future<void> init() async {
     if (_ready) return;
     const android = AndroidInitializationSettings('@drawable/ic_stat_notify');
+    // No iPhone a permissão só é pedida quando o app chamar requestPermission().
+    const ios = DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+    );
     await _plugin.initialize(
-      const InitializationSettings(android: android),
+      const InitializationSettings(android: android, iOS: ios),
       onDidReceiveNotificationResponse: _onResponse,
     );
     _ready = true;
@@ -53,9 +59,14 @@ class PriceNotifier {
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
 
-  /// Pede a permissão de notificações (Android 13+). Devolve se está liberada.
+  IOSFlutterLocalNotificationsPlugin? get _ios =>
+      _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+
+  /// Pede a permissão de notificações (Android 13+ e iPhone). Devolve se está liberada.
   Future<bool> requestPermission() async {
     await init();
+    final iosGranted = await _ios?.requestPermissions(alert: true, badge: true, sound: true);
+    if (iosGranted != null) return iosGranted;
     final granted = await _android?.requestNotificationsPermission();
     return granted ?? false;
   }
@@ -63,6 +74,11 @@ class PriceNotifier {
   /// A permissão está liberada agora?
   Future<bool> isEnabled() async {
     await init();
+    final ios = _ios;
+    if (ios != null) {
+      final options = await ios.checkPermissions();
+      return options?.isEnabled ?? false;
+    }
     final enabled = await _android?.areNotificationsEnabled();
     return enabled ?? false;
   }
@@ -75,6 +91,12 @@ class PriceNotifier {
           importance: Importance.high,
           priority: Priority.high,
           styleInformation: BigTextStyleInformation(body),
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBanner: true,
+          presentList: true,
+          presentSound: true,
         ),
       );
 

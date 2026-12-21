@@ -84,6 +84,21 @@ keyAlias=...
 keyPassword=...
 ```
 
+## Gerar para iPhone (iOS)
+
+O app tem todas as funcionalidades nas duas plataformas (câmera, código de barras, descontos,
+avisos de preço no celular, backup com exportar/importar).
+
+O workflow `Build iOS IPA` (GitHub Actions, em um Mac) gera a pasta `ios/`, compila e publica o
+artefato **`ios-unsigned-ipa`** (`MeLembraAi-ios-unsigned.ipa`). Esse arquivo **não é assinado**:
+a Apple só deixa instalar no iPhone depois de assinar. Opções:
+
+- **Sem pagar:** instale com [AltStore](https://altstore.io) ou [Sideloadly](https://sideloadly.io)
+  usando seu Apple ID (o app expira em 7 dias e precisa ser reinstalado).
+- **Conta Apple Developer (US$ 99/ano):** assine e envie ao TestFlight/App Store pelo Xcode.
+
+Localmente (precisa de um Mac com Xcode): `flutter create --platforms=ios .` e `flutter build ios`.
+
 ## CI (GitHub Actions)
 
 O workflow `Build Android APK` roda `flutter analyze`, `flutter test` e `flutter build apk --release`, e
