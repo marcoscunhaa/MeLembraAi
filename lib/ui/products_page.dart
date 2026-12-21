@@ -4,7 +4,6 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../data/database.dart';
 import '../data/models.dart';
-import '../logic/margin.dart';
 import 'common.dart';
 import 'find_product_page.dart';
 import 'product_detail_page.dart';
@@ -49,7 +48,6 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
 
   @override
   Widget build(BuildContext context) {
-    final target = AppDb.instance.settings.targetMarginPct;
     final searching = _search.text.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -95,7 +93,6 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
                         separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, i) => _ProductTile(
                           product: _products[i],
-                          target: target,
                           onTap: () => _open(_products[i]),
                         ),
                       ),
@@ -108,14 +105,12 @@ class _ProductsPageState extends State<ProductsPage> with DbAutoRefresh<Products
 
 class _ProductTile extends StatelessWidget {
   final Product product;
-  final double target;
   final VoidCallback onTap;
-  const _ProductTile({required this.product, required this.target, required this.onTap});
+  const _ProductTile({required this.product, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final p = product;
-    final margin = marginPct(p.salePrice, p.lastPrice);
     final sub = [
       if (p.supplierName != null) p.supplierName!,
       p.category ?? 'Sem categoria',
@@ -149,7 +144,6 @@ class _ProductTile extends StatelessWidget {
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    if (margin != null) MarginPill(margin: margin, target: target),
                     Text(
                       '${p.purchaseCount} ${p.purchaseCount == 1 ? 'compra' : 'compras'}',
                       style: const TextStyle(color: subtle, fontSize: 12),
@@ -166,14 +160,6 @@ class _ProductTile extends StatelessWidget {
               children: [
                 Text(money.format(p.lastPrice), style: numberStyle(16)),
                 const Text('custo real', style: TextStyle(fontSize: 11, color: subtle)),
-                if (p.salePrice != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(
-                      'vende ${money.format(p.salePrice)}',
-                      style: const TextStyle(fontSize: 11.5, color: muted, fontFeatures: kTabular),
-                    ),
-                  ),
               ],
             )
           else

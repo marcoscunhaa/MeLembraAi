@@ -4,9 +4,8 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
 import '../logic/discounts.dart';
-import '../logic/margin.dart';
 
-/// Resumo ao vivo de uma compra: preço de tabela, desconto, custo real, total e margem,
+/// Resumo ao vivo de uma compra: preço de tabela, desconto, custo real e total,
 /// com dicas de como pagar menos (faixa de quantidade e forma de pagamento).
 class PurchaseBreakdown extends StatelessWidget {
   /// Preço de tabela por unidade (null enquanto não digitado).
@@ -19,8 +18,6 @@ class PurchaseBreakdown extends StatelessWidget {
 
   /// Regras do fornecedor, para as dicas. Vazio = sem dicas.
   final List<DiscountRule> rules;
-  final double? salePrice;
-  final double targetMargin;
 
   /// Explica de onde vem o desconto automático ("5% no Pix + 10% por quantidade").
   final String? origin;
@@ -32,8 +29,6 @@ class PurchaseBreakdown extends StatelessWidget {
     required this.discountPct,
     required this.paymentMethod,
     required this.rules,
-    required this.salePrice,
-    required this.targetMargin,
     this.origin,
   });
 
@@ -48,7 +43,6 @@ class PurchaseBreakdown extends StatelessWidget {
     final gross = price * q;
     final total = cost * q;
     final saved = gross - total;
-    final margin = marginPct(salePrice, cost);
 
     final tips = <Widget>[];
     if (qty != null && qty > 0 && rules.isNotEmpty) {
@@ -131,19 +125,6 @@ class PurchaseBreakdown extends StatelessWidget {
                   sub: saved > 0.004 ? 'Você economiza ${money.format(saved)}' : null,
                 ),
               ),
-              if (margin != null)
-                Expanded(
-                  child: _cell(
-                    'Margem na venda',
-                    formatPlainPercent(margin),
-                    sub: 'Vende por ${money.format(salePrice)}',
-                    color: switch (marginLevel(margin, targetMargin)) {
-                      MarginLevel.good => const Color(0xFF5BE3A8),
-                      MarginLevel.warn => gold,
-                      MarginLevel.bad => const Color(0xFFFF8A80),
-                    },
-                  ),
-                ),
             ],
           ),
           if (tips.isNotEmpty) ...[

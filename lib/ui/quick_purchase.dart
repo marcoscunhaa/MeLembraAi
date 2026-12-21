@@ -295,7 +295,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
   final _price = TextEditingController();
   final _quantity = TextEditingController(text: '1');
   final _notes = TextEditingController();
-  final _salePrice = TextEditingController();
   final _discount = TextEditingController();
   String? _payment;
 
@@ -324,7 +323,7 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
   @override
   void initState() {
     super.initState();
-    for (final c in [_name, _supplierName, _price, _quantity, _salePrice, _discount]) {
+    for (final c in [_name, _supplierName, _price, _quantity, _discount]) {
       c.addListener(_onChanged);
     }
     _init();
@@ -339,7 +338,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     _price.dispose();
     _quantity.dispose();
     _notes.dispose();
-    _salePrice.dispose();
     _discount.dispose();
     super.dispose();
   }
@@ -435,7 +433,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     _supplierName.text = defaults.supplierName ?? '';
     _supplierContact.text = defaults.supplierContact ?? '';
     _price.text = defaults.price == null ? '' : _fmtPrice(defaults.price!);
-    _salePrice.text = product.salePrice == null ? '' : _fmtPrice(product.salePrice!);
     _discount.clear();
     setState(() {
       _payment = defaults.paymentMethod ?? _payment;
@@ -452,7 +449,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     _supplierName.clear();
     _supplierContact.clear();
     _price.clear();
-    _salePrice.clear();
     setState(() {
       if (_autoMatched && old != null) _rejectedId = old.id;
       _product = null;
@@ -488,8 +484,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
     final supplier = _supplierName.text.trim();
     final price = parseDecimal(_price.text);
     final quantity = parseDecimal(_quantity.text);
-    final saleText = _salePrice.text.trim();
-    final sale = saleText.isEmpty ? null : parseDecimal(saleText);
 
     final nameError = (product == null && typedName.isEmpty) ? 'Informe o nome do produto.' : null;
     final supplierError = supplier.isEmpty ? 'Informe o fornecedor.' : null;
@@ -501,10 +495,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
         _showMore = true;
         _saveError = 'O desconto precisa ficar entre 0% e 99%.';
       });
-      return;
-    }
-    if (saleText.isNotEmpty && (sale == null || sale <= 0)) {
-      setState(() => _saveError = 'Preço de venda inválido.');
       return;
     }
     if (nameError != null || supplierError != null || priceError != null || qtyError != null) {
@@ -551,7 +541,6 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
         notes: _notes.text,
         discountPct: _effectiveDiscount,
         paymentMethod: _payment,
-        salePrice: sale,
       );
       if (!mounted) return;
       Navigator.pop(
@@ -974,26 +963,12 @@ class _QuickPurchaseSheetState extends State<_QuickPurchaseSheet> {
           onChanged: (v) => setState(() => _payment = v),
         ),
         const SizedBox(height: 16),
-        TextField(
-          controller: _salePrice,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-          decoration: fieldDecoration(
-            'Preço de venda (opcional)',
-            icon: Icons.sell_outlined,
-            prefixText: r'R$ ',
-            helper: 'Com ele o app calcula sua margem de lucro',
-          ),
-        ),
-        const SizedBox(height: 14),
         PurchaseBreakdown(
           listPrice: price,
           quantity: quantity,
           discountPct: _effectiveDiscount,
           paymentMethod: _payment,
           rules: _rules,
-          salePrice: parseDecimal(_salePrice.text),
-          targetMargin: AppDb.instance.settings.targetMarginPct,
           origin: _discount.text.trim().isNotEmpty || _auto == null ? null : discountOrigin(_auto!),
         ),
         const SizedBox(height: 12),

@@ -1,7 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../core/format.dart';
-import 'margin.dart';
 
 /// Avisos no celular (barra de notificações do Android), fora do app.
 ///
@@ -94,7 +93,6 @@ class PriceNotifier {
     required double oldCost,
     required double newCost,
     required double pct,
-    MarginImpact? impact,
     bool supplierChanged = false,
   }) async {
     await init();
@@ -108,17 +106,6 @@ class PriceNotifier {
       body.write(supplierChanged ? ' agora em $supplierName' : ' em $supplierName');
     }
     body.write('.');
-    if (impact != null) {
-      body.write(
-        ' Sua margem foi de ${formatPlainPercent(impact.marginBefore)}'
-        ' para ${formatPlainPercent(impact.marginAfter)}.',
-      );
-      final keep = impact.priceToKeepMargin;
-      if (up && keep != null) {
-        body.write(' Para manter a margem, venda a ${money.format(keep)}.');
-      }
-    }
-
     final text = body.toString();
     await _plugin.show(
       productId,

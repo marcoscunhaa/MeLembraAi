@@ -4,7 +4,6 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../data/database.dart';
 import '../logic/discounts.dart';
-import '../logic/margin.dart';
 
 /// Faz a tela recarregar sozinha sempre que o banco muda (qualquer tela pode gravar dados).
 mixin DbAutoRefresh<T extends StatefulWidget> on State<T> {
@@ -463,34 +462,6 @@ class InfoBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Pill(text: text, color: color, icon: icon);
-}
-
-/// Margem de lucro colorida pela meta do usuário (verde, âmbar ou vermelho).
-class MarginPill extends StatelessWidget {
-  final double margin;
-  final double target;
-  const MarginPill({super.key, required this.margin, required this.target});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = marginColor(margin, target);
-    return Pill(
-      text: 'Margem ${formatPlainPercent(margin)}',
-      color: color,
-      icon: Icons.trending_up_rounded,
-    );
-  }
-}
-
-Color marginColor(double margin, double target) {
-  switch (marginLevel(margin, target)) {
-    case MarginLevel.good:
-      return downColor;
-    case MarginLevel.warn:
-      return warnColor;
-    case MarginLevel.bad:
-      return upColor;
-  }
 }
 
 /// Selo dourado de economia ("Economizou R$ 12,00").

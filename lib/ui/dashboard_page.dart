@@ -5,7 +5,6 @@ import '../core/theme.dart';
 import '../data/database.dart';
 import '../data/models.dart';
 import '../logic/analytics.dart';
-import '../logic/margin.dart';
 import 'charts.dart';
 import 'common.dart';
 import 'data_page.dart';
@@ -28,7 +27,6 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
   List<MonthIndex> _index = const [];
   List<MonthSpend> _spend = const [];
   List<SupplierScore> _scores = const [];
-  List<ProductMargin> _margins = const [];
   double _savings = 0;
   int _supplierCount = 0;
   bool _loaded = false;
@@ -49,7 +47,6 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
       _index = priceIndexByMonth(purchases);
       _spend = spendByMonth(purchases);
       _scores = supplierScores(purchases);
-      _margins = productMargins(products);
       _savings = totalSavings(purchases);
       _supplierCount = suppliers;
       _loaded = true;
@@ -88,12 +85,8 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
   Widget build(BuildContext context) {
     if (!_loaded) return const Center(child: CircularProgressIndicator());
 
-    final target = AppDb.instance.settings.targetMarginPct;
     final totalSpend = _spend.fold<double>(0, (a, b) => a + b.total);
-    final avgMargin = averageMargin(_margins);
     final insight = _seasonInsight();
-    final lowMargin = _margins.where((m) => marginLevel(m.marginPct, target) == MarginLevel.bad).toList();
-    final withoutSale = _products.where((p) => p.salePrice == null && p.lastPrice != null).length;
 
     return RefreshIndicator(
       onRefresh: reload,
@@ -102,7 +95,7 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
         children: [
           ScreenHeader(
             title: 'Painel',
-            subtitle: 'Custos reais, margem e variação de preços',
+            subtitle: 'Custo real, descontos e variação de preços',
             actions: [
               HeaderIconButton(
                 icon: Icons.tune_rounded,
@@ -126,19 +119,16 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
           StatGrid(
             children: [
               StatCard(
-                icon: Icons.percent_rounded,
-                label: 'Margem média',
-                value: avgMargin == null ? '—' : formatPlainPercent(avgMargin),
-                valueColor: avgMargin == null ? null : marginColor(avgMargin, target),
-                caption: avgMargin == null
-                    ? 'Informe o preço de venda dos produtos'
-                    : '${_margins.length} ${_margins.length == 1 ? 'produto' : 'produtos'} · meta ${formatPlainPercent(target)}',
+                icon: Icons.inventory_2_outlined,
+                label: 'Produtos',
+                value: '${_products.length}',
+                caption: 'cadastrados',
               ),
               StatCard(
-                icon: Icons.inventory_2_outlined,
-                label: 'Cadastros',
-                value: '${_products.length} produtos',
-                caption: '$_supplierCount ${_supplierCount == 1 ? 'fornecedor' : 'fornecedores'}',
+                icon: Icons.storefront_outlined,
+                label: 'Fornecedores',
+                value: '$_supplierCount',
+                caption: 'cadastrados',
               ),
             ],
           ),
@@ -150,30 +140,11 @@ class _DashboardPageState extends State<DashboardPage> with DbAutoRefresh<Dashbo
                   icon: Icons.insights_outlined,
                   title: 'Seu painel começa aqui',
                   message: 'Toque em "Adicionar compra", fotografe o produto ou leia o código de barras '
-                      'e informe o preço. Margem, descontos e alertas de preço aparecem sozinhos.',
+                      'e informe o preço. Custo real, descontos e alertas de preço aparecem sozinhos.',
                 ),
               ),
             )
           else ...[
-            if (lowMargin.isNotEmpty || withoutSale > 0) ...[
-              const SectionTitle('Atenção', subtitle: 'Onde o lucro pode estar escapando'),
-              if (lowMargin.isNotEmpty)
-                _AttentionTile(
-                  icon: Icons.trending_down_rounded,
-                  color: upColor,
-                  title: '${lowMargin.length} ${lowMargin.length == 1 ? 'produto com' : 'produtos com'} margem baixa',
-                  message: lowMargin.take(3).map((m) => m.product.name).join(', ') +
-                      (lowMargin.length > 3 ? ' e mais ${lowMargin.length - 3}' : ''),
-                  onTap: () => _openProduct(lowMargin.first.product.id),
-                ),
-              if (withoutSale > 0)
-                _AttentionTile(
-                  icon: Icons.sell_outlined,
-                  color: warnColor,
-                  title: '$withoutSale ${withoutSale == 1 ? 'produto sem' : 'produtos sem'} preço de venda',
-                  message: 'Sem o preço de venda não dá para saber a margem.',
-                ),
-            ],
             const SectionTitle(
               'Variações de custo',
               subtitle: 'Última compra comparada com a anterior (já com desconto)',
@@ -414,53 +385,3 @@ class _HeroCard extends StatelessWidget {
   }
 }
 
-class _AttentionTile extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String message;
-  final VoidCallback? onTap;
-  const _AttentionTile({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.message,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: AppCard(
-        onTap: onTap,
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: color, size: 22),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.w800, color: navy)),
-                  const SizedBox(height: 2),
-                  Text(message, style: const TextStyle(color: muted, fontSize: 13, height: 1.3)),
-                ],
-              ),
-            ),
-            if (onTap != null) const Icon(Icons.chevron_right_rounded, color: subtle),
-          ],
-        ),
-      ),
-    );
-  }
-}

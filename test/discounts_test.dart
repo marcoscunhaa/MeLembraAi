@@ -3,7 +3,6 @@ import 'package:precocerto/data/models.dart';
 import 'package:precocerto/data/settings.dart';
 import 'package:precocerto/logic/analytics.dart';
 import 'package:precocerto/logic/discounts.dart';
-import 'package:precocerto/logic/margin.dart';
 
 Purchase buy(
   int id, {
@@ -69,31 +68,6 @@ void main() {
     });
   });
 
-  group('margem', () {
-    test('margem e lucro', () {
-      expect(marginPct(100, 60), closeTo(40, 1e-9));
-      expect(profitPerUnit(100, 60), closeTo(40, 1e-9));
-      expect(marginPct(null, 60), isNull);
-    });
-
-    test('preço sugerido para a meta', () {
-      expect(suggestedPrice(60, 40), closeTo(100, 1e-9));
-    });
-
-    test('níveis', () {
-      expect(marginLevel(45, 40), MarginLevel.good);
-      expect(marginLevel(25, 40), MarginLevel.warn);
-      expect(marginLevel(10, 40), MarginLevel.bad);
-    });
-
-    test('impacto de um aumento de custo', () {
-      final i = marginImpact(salePrice: 100, oldCost: 60, newCost: 70)!;
-      expect(i.marginBefore, closeTo(40, 1e-9));
-      expect(i.marginAfter, closeTo(30, 1e-9));
-      expect(i.priceToKeepMargin, closeTo(70 / 0.6, 1e-9));
-    });
-  });
-
   group('analytics com custo real', () {
     test('detectPriceChange usa o custo com desconto', () {
       final newer = buy(2, price: 100, discount: 10, date: DateTime(2026, 2, 1));
@@ -120,11 +94,10 @@ void main() {
 
   group('AppSettings', () {
     test('vai e volta pelo mapa', () {
-      const s = AppSettings(notifyOnDrop: true, minChangePct: 2.5, targetMarginPct: 35);
+      const s = AppSettings(notifyOnDrop: true, minChangePct: 2.5);
       final back = AppSettings.fromMap(s.toMap());
       expect(back.notifyOnDrop, isTrue);
       expect(back.minChangePct, 2.5);
-      expect(back.targetMarginPct, 35);
       expect(back.notifyOnIncrease, isTrue);
     });
   });

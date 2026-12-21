@@ -10,7 +10,7 @@ import 'common.dart';
 import 'data_page.dart';
 import 'form_style.dart';
 
-/// Avisos no celular, meta de margem e atalho para o backup.
+/// Avisos no celular e atalho para o backup.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -20,7 +20,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late AppSettings _s;
-  late final TextEditingController _margin;
   late final TextEditingController _minChange;
   bool _permission = true;
 
@@ -28,14 +27,12 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _s = AppDb.instance.settings;
-    _margin = TextEditingController(text: _fmt(_s.targetMarginPct));
     _minChange = TextEditingController(text: _fmt(_s.minChangePct));
     _checkPermission();
   }
 
   @override
   void dispose() {
-    _margin.dispose();
     _minChange.dispose();
     super.dispose();
   }
@@ -78,13 +75,10 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _commitNumbers() {
-    final m = parseDecimal(_margin.text);
     final c = parseDecimal(_minChange.text);
     final next = _s.copyWith(
-      targetMarginPct: (m != null && m > 0 && m < 100) ? m : _s.targetMarginPct,
       minChangePct: (c != null && c >= 0 && c <= 100) ? c : _s.minChangePct,
     );
-    _margin.text = _fmt(next.targetMarginPct);
     _minChange.text = _fmt(next.minChangePct);
     _save(next);
   }
@@ -108,7 +102,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: _s.notifyOnIncrease,
                   onChanged: (v) => _toggle(increase: v),
                   title: const Text('Quando o preço subir', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Mostra o novo custo e o que acontece com sua margem'),
+                  subtitle: const Text('Mostra o custo anterior e o novo'),
                 ),
                 const Divider(indent: 16, endIndent: 16),
                 SwitchListTile(
@@ -163,28 +157,6 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: _test,
             icon: const Icon(Icons.notifications_outlined),
             label: const Text('Enviar notificação de teste'),
-          ),
-          const SectionTitle(
-            'Margem de lucro',
-            subtitle: 'Usada para sugerir o preço de venda e colorir as margens',
-          ),
-          AppCard(
-            child: TextField(
-              controller: _margin,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-              onEditingComplete: () {
-                _commitNumbers();
-                FocusScope.of(context).unfocus();
-              },
-              onTapOutside: (_) => _commitNumbers(),
-              decoration: fieldDecoration(
-                'Margem desejada',
-                icon: Icons.trending_up_rounded,
-                suffixText: '%',
-                helper: 'Margem = (venda − custo) ÷ venda',
-              ),
-            ),
           ),
           const SectionTitle('Dados'),
           AppCard(
